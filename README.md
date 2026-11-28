@@ -22,7 +22,7 @@
 - **Frontend**: Carol, Mateus
 - **Testes**: Carol, Fernando, Gabriel
 
-> **Nota:** Mais detalhes estão disponíveis na aba [Contributions](https://github.com/gabrielGAGRA/Ribbit-music-api-app/graphs/contributors?all=1&selectedMetric=additions) e no [quadro Kanban](https://github.com/users/gabrielGAGRA/projects/3/views/3) do projeto.
+> **Nota:** Mais detalhes estão disponíveis na aba [Contributions](https://github.com/gabrielGAGRA/Ribbit-music-api-app/graphs/contributors?all=1&selectedMetric=commits) e no [quadro Kanban](https://github.com/users/gabrielGAGRA/projects/3/views/3) do projeto.
 
 ## Sumário
 - [Sobre](#sobre)
