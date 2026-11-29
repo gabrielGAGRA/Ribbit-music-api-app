@@ -724,7 +724,7 @@ class SQLiteTrackRepository(TrackRepositoryPort):
         if total_tracks <= limit * 2:
             query = f"SELECT * FROM tracks WHERE {where_clause} ORDER BY track_id ASC LIMIT ?"  # noqa: S608
             rows = self.conn.execute(query, (*params, limit)).fetchall()
-            return [_row_to_track(r) for r in rows]
+            return self._attach_review_metrics([_row_to_track(r) for r in rows])
 
         seen_ids: set[int] = set()
         sampled_rows: list[sqlite3.Row] = []
@@ -757,7 +757,33 @@ class SQLiteTrackRepository(TrackRepositoryPort):
                 seen_ids=seen_ids,
             )
         )
-        return [_row_to_track(r) for r in sampled_rows]
+        return self._attach_review_metrics([_row_to_track(r) for r in sampled_rows])
+
+    def _attach_review_metrics(self, tracks: list[Track]) -> list[Track]:
+        track_ids = [t.track_id for t in tracks if t.track_id is not None]
+        if not track_ids:
+            return tracks
+        placeholders = ",".join("?" for _ in track_ids)
+        rows = self.conn.execute(
+            f"SELECT track_id, ROUND(AVG(rating), 2) AS avg_rating, "  # noqa: S608
+            "COUNT(*) AS review_count "
+            f"FROM reviews WHERE is_deleted = 0 AND track_id IN ({placeholders}) "
+            "GROUP BY track_id",
+            tuple(track_ids),
+        ).fetchall()
+        metrics = {
+            int(r["track_id"]): (
+                float(r["avg_rating"]) if r["avg_rating"] is not None else None,
+                int(r["review_count"]),
+            )
+            for r in rows
+        }
+        for track in tracks:
+            if track.track_id in metrics:
+                avg_rating, review_count = metrics[track.track_id]
+                track.average_rating = avg_rating
+                track.review_count = review_count
+        return tracks
 
     def find_by_filters(
         self,

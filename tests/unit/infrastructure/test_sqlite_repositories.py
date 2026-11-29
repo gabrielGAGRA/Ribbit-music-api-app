@@ -1484,3 +1484,75 @@ def test_track_repository_persists_and_filters_album_country_and_duration(
     assert [t.track_id for t in track_repo.find_by_filters(album="Ao Vivo")] == [
         short_br.track_id
     ]
+
+
+def test_list_active_populates_average_rating_and_affects_recommendation_score(
+    conn: sqlite3.Connection,
+) -> None:
+    from app.domain.services.recommendation import score_track_for_user
+
+    user_repo = SQLiteUserRepository(conn)
+    plan_repo = SQLitePlanRepository(conn)
+    track_repo = SQLiteTrackRepository(conn)
+    review_repo = SQLiteReviewRepository(conn)
+
+    plan = plan_repo.save(
+        Plan(name="Free", initial_monthly_price=0.0, initial_max_profiles=1)
+    )
+    assert plan.plan_id is not None
+
+    user = user_repo.save(
+        User(
+            email="rater@ribbit.com",
+            password_hash="pw",
+            display_name="Rater",
+            age=25,
+            plan_id=plan.plan_id,
+        )
+    )
+    assert user.user_id is not None
+
+    high_track = track_repo.save(
+        Track(title="Loved", artist="Artist", duration_seconds=180, genre="Pop")
+    )
+    low_track = track_repo.save(
+        Track(title="Disliked", artist="Artist", duration_seconds=180, genre="Pop")
+    )
+    assert high_track.track_id is not None
+    assert low_track.track_id is not None
+
+    review_repo.save(
+        ReviewComment(
+            user_id=user.user_id,
+            track_id=high_track.track_id,
+            initial_rating=5,
+            text="Amazing!",
+        )
+    )
+    review_repo.save(
+        ReviewComment(
+            user_id=user.user_id,
+            track_id=low_track.track_id,
+            initial_rating=1,
+            text="Meh",
+        )
+    )
+    deleted_review = review_repo.save(
+        ReviewComment(
+            user_id=user.user_id,
+            track_id=low_track.track_id,
+            initial_rating=5,
+            text="Deleted",
+            is_deleted=True,
+        )
+    )
+    assert deleted_review.is_deleted is True
+
+    active = {t.track_id: t for t in track_repo.list_active(limit=10)}
+    assert active[high_track.track_id].average_rating == 5.0
+    assert active[high_track.track_id].review_count == 1
+    assert active[low_track.track_id].average_rating == 1.0
+    assert active[low_track.track_id].review_count == 1
+    assert score_track_for_user(
+        active[high_track.track_id], user
+    ) > score_track_for_user(active[low_track.track_id], user)
