@@ -114,3 +114,27 @@ def test_update_admin_role_demotes_another_admin() -> None:
     audit_log_repo.log_event.assert_called_once_with(
         "ADMIN_ROLE_UPDATED:other.admin@example.com:False", "OK"
     )
+
+
+def test_update_admin_role_blocks_promoting_minor() -> None:
+    minor_target = User(
+        user_id=2,
+        email="minor@example.com",
+        password_hash="pw",
+        display_name="Minor",
+        age=16,
+        plan_id=3,
+        primary_account_id=1,
+        is_admin=False,
+    )
+    user_repo = MagicMock(spec=UserRepositoryPort)
+    user_repo.find_by_id.return_value = minor_target
+
+    use_case = UpdateAdminRoleUseCase(user_repo=user_repo)
+
+    with pytest.raises(
+        BusinessRuleViolationError, match="Minor accounts cannot be promoted"
+    ):
+        use_case.execute(admin_id=1, target_user_id=2, is_admin=True)
+
+    user_repo.save.assert_not_called()
