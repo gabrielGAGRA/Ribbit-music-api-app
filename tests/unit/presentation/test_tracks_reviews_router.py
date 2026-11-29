@@ -285,3 +285,29 @@ def test_search_tracks_forwards_include_deleted_query_flag() -> None:
             offset=0,
         )
     )
+
+
+def test_search_tracks_forwards_album_country_and_duration_filters() -> None:
+    mock_use_case = MagicMock()
+    mock_use_case.execute.return_value = []
+    query = TrackSearchQuery(
+        album="Discovery",
+        country="FR",
+        min_duration=120,
+        max_duration=300,
+    )
+
+    res = search_tracks(user_id=7, query=query, use_case=mock_use_case)
+
+    assert res == []
+    mock_use_case.execute.assert_called_once_with(
+        SearchTracksCommand(
+            user_id=7,
+            album="Discovery",
+            country="FR",
+            min_duration=120,
+            max_duration=300,
+            limit=20,
+            offset=0,
+        )
+    )

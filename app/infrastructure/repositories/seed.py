@@ -19,6 +19,9 @@ _ADDITIVE_COLUMNS: dict[str, dict[str, str]] = {
         "spotify_refresh_token": "TEXT",
         "spotify_token_expires_at": "TEXT",
     },
+    "tracks": {
+        "album": "TEXT",
+    },
     "playlists": {
         "max_duration_seconds": "INTEGER",
         "deck_filters": "TEXT",

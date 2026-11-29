@@ -59,7 +59,7 @@ def _row_to_track(row: sqlite3.Row) -> Track:
         duration_seconds=row["duration_seconds"],
         genre=row["genre"],
         spotify_id=row["spotify_id"],
-        album=None,
+        album=row["album"] if "album" in keys else None,
         country=row["country"],
         release_year=row["release_year"],
         cover_url=row["cover_url"],
@@ -229,6 +229,8 @@ def _build_filter_conditions(
     country: str | Sequence[str] | None,
     year: int | Sequence[int] | None,
     query: str | None,
+    min_duration_seconds: int | None = None,
+    max_duration_seconds: int | None = None,
     include_deleted: bool = False,
     block_explicit: bool = False,
     excluded_genre_terms: Sequence[str] = (),
@@ -266,7 +268,9 @@ def _build_filter_conditions(
     _append_like_clause(
         conditions, params, "t.artist", _normalize_string_sequence(artist)
     )
-    _ = album
+    _append_like_clause(
+        conditions, params, "t.album", _normalize_string_sequence(album)
+    )
     _append_genre_clause(
         conditions, params, "t.genre", _normalize_string_sequence(genre)
     )
@@ -274,6 +278,12 @@ def _build_filter_conditions(
     _append_in_clause(
         conditions, params, "t.release_year", _normalize_year_sequence(year)
     )
+    if min_duration_seconds is not None:
+        conditions.append("t.duration_seconds >= ?")
+        params.append(min_duration_seconds)
+    if max_duration_seconds is not None:
+        conditions.append("t.duration_seconds <= ?")
+        params.append(max_duration_seconds)
 
     return conditions, params
 
@@ -300,6 +310,7 @@ _ADMIN_TRACK_SORT_ORDERS: dict[str, str] = {
 
 
 def _row_to_admin_catalog_track(row: sqlite3.Row) -> AdminCatalogTrackResult:
+    keys = row.keys() if hasattr(row, "keys") else ()
     return AdminCatalogTrackResult(
         track_id=int(row["track_id"]),
         title=row["title"],
@@ -307,7 +318,7 @@ def _row_to_admin_catalog_track(row: sqlite3.Row) -> AdminCatalogTrackResult:
         duration_seconds=int(row["duration_seconds"]),
         genre=row["genre"],
         spotify_id=row["spotify_id"],
-        album=None,
+        album=row["album"] if "album" in keys else None,
         country=row["country"],
         release_year=row["release_year"],
         cover_url=row["cover_url"],
@@ -371,6 +382,7 @@ class SQLiteTrackRepository(TrackRepositoryPort):
             SET spotify_id = ?,
                 title = ?,
                 artist = ?,
+                album = ?,
                 duration_seconds = ?,
                 genre = ?,
                 country = ?,
@@ -385,6 +397,7 @@ class SQLiteTrackRepository(TrackRepositoryPort):
                 track.spotify_id,
                 track.title,
                 track.artist,
+                track.album,
                 track.duration_seconds,
                 track.genre or "",
                 track.country,
@@ -417,6 +430,7 @@ class SQLiteTrackRepository(TrackRepositoryPort):
             UPDATE tracks
             SET title = ?,
                 artist = ?,
+                album = ?,
                 duration_seconds = ?,
                 genre = ?,
                 country = ?,
@@ -430,6 +444,7 @@ class SQLiteTrackRepository(TrackRepositoryPort):
             (
                 track.title,
                 track.artist,
+                track.album,
                 track.duration_seconds,
                 track.genre or "",
                 track.country,
@@ -448,15 +463,16 @@ class SQLiteTrackRepository(TrackRepositoryPort):
         cursor.execute(
             """
             INSERT INTO tracks (
-                spotify_id, title, artist, duration_seconds,
+                spotify_id, title, artist, album, duration_seconds,
                 genre, country, release_year, cover_url, itunes_preview_url,
                 explicit, is_deleted, created_at
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             (
                 track.spotify_id,
                 track.title,
                 track.artist,
+                track.album,
                 track.duration_seconds,
                 track.genre or "",
                 track.country,
@@ -751,6 +767,8 @@ class SQLiteTrackRepository(TrackRepositoryPort):
         genre: str | Sequence[str] | None = None,
         country: str | Sequence[str] | None = None,
         year: int | Sequence[int] | None = None,
+        min_duration_seconds: int | None = None,
+        max_duration_seconds: int | None = None,
         query: str | None = None,
         min_rating: float | None = None,
         sort_by: str | None = None,
@@ -767,6 +785,8 @@ class SQLiteTrackRepository(TrackRepositoryPort):
             country=country,
             year=year,
             query=query,
+            min_duration_seconds=min_duration_seconds,
+            max_duration_seconds=max_duration_seconds,
             include_deleted=include_deleted,
             block_explicit=block_explicit,
             excluded_genre_terms=excluded_genre_terms,

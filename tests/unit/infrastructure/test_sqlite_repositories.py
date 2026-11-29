@@ -1432,3 +1432,55 @@ def test_list_active_filtered_random_sampling_with_country_genre_duration_and_pr
         )
         == []
     )
+
+
+def test_track_repository_persists_and_filters_album_country_and_duration(
+    conn: sqlite3.Connection,
+) -> None:
+    track_repo = SQLiteTrackRepository(conn)
+    short_br = track_repo.save(
+        Track(
+            title="Curta",
+            artist="Banda BR",
+            album="Acústico Rio",
+            duration_seconds=120,
+            genre="MPB",
+            country="BR",
+        )
+    )
+    long_us = track_repo.save(
+        Track(
+            title="Longa",
+            artist="US Band",
+            album="Midnight Echoes",
+            duration_seconds=360,
+            genre="Rock",
+            country="US",
+        )
+    )
+
+    assert short_br.album == "Acústico Rio"
+    assert long_us.album == "Midnight Echoes"
+    assert [t.track_id for t in track_repo.find_by_filters(album="Acústico")] == [
+        short_br.track_id
+    ]
+    assert [t.track_id for t in track_repo.find_by_filters(country="Brasil")] == [
+        short_br.track_id
+    ]
+    assert [
+        t.track_id
+        for t in track_repo.find_by_filters(
+            min_duration_seconds=100, max_duration_seconds=200
+        )
+    ] == [short_br.track_id]
+    assert [
+        t.track_id for t in track_repo.find_by_filters(min_duration_seconds=300)
+    ] == [long_us.track_id]
+
+    # Updating album persists
+    short_br.album = "Acústico Ao Vivo"
+    updated = track_repo.save(short_br)
+    assert updated.album == "Acústico Ao Vivo"
+    assert [t.track_id for t in track_repo.find_by_filters(album="Ao Vivo")] == [
+        short_br.track_id
+    ]

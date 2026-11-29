@@ -58,7 +58,10 @@ def test_search_tracks_passes_pagination_to_repository(mock_user: User) -> None:
         artist=None,
         album=None,
         genre=None,
+        country=None,
         year=None,
+        min_duration_seconds=None,
+        max_duration_seconds=None,
         query="Queen",
         min_rating=None,
         sort_by=None,
@@ -336,7 +339,10 @@ def test_search_tracks_expands_start_year_and_end_year_range() -> None:
         artist="Queen",
         album=None,
         genre=None,
+        country=None,
         year=[2018, 2019, 2020],
+        min_duration_seconds=None,
+        max_duration_seconds=None,
         query=None,
         min_rating=None,
         sort_by=None,
@@ -523,7 +529,10 @@ def test_search_tracks_skips_spotify_fallback_and_resort_when_rating_controls_us
         artist=None,
         album=None,
         genre=None,
+        country=None,
         year=None,
+        min_duration_seconds=None,
+        max_duration_seconds=None,
         query="Queen",
         min_rating=3.0,
         sort_by="rating_desc",
@@ -581,7 +590,10 @@ def test_search_tracks_includes_deleted_tracks_when_requested_without_fallback()
         artist=None,
         album=None,
         genre=None,
+        country=None,
         year=None,
+        min_duration_seconds=None,
+        max_duration_seconds=None,
         query="Removed Song",
         min_rating=None,
         sort_by=None,
@@ -592,3 +604,52 @@ def test_search_tracks_includes_deleted_tracks_when_requested_without_fallback()
         offset=0,
     )
     music_service.search_tracks.assert_not_called()
+
+
+def test_search_tracks_forwards_album_country_and_duration_filters(
+    mock_user: User,
+) -> None:
+    user_repo = MagicMock(spec=UserRepositoryPort)
+    user_repo.find_by_id.return_value = mock_user
+
+    track_repo = MagicMock(spec=TrackRepositoryPort)
+    matched = Track(
+        track_id=10,
+        title="Digital Love",
+        artist="Daft Punk",
+        album="Discovery",
+        duration_seconds=298,
+        genre="Electronic",
+        country="FR",
+    )
+    track_repo.find_by_filters.return_value = [matched]
+
+    use_case = SearchTracksUseCase(user_repo=user_repo, track_repo=track_repo)
+    res = use_case.execute(
+        SearchTracksCommand(
+            user_id=1,
+            album="Discovery",
+            country="FR",
+            min_duration=200,
+            max_duration=320,
+        )
+    )
+
+    assert res == [matched]
+    track_repo.find_by_filters.assert_called_once_with(
+        artist=None,
+        album="Discovery",
+        genre=None,
+        country="FR",
+        year=None,
+        min_duration_seconds=200,
+        max_duration_seconds=320,
+        query=None,
+        min_rating=None,
+        sort_by=None,
+        include_deleted=False,
+        block_explicit=mock_user.is_minor(),
+        excluded_genre_terms=mock_user.restricted_genre_terms(),
+        limit=50,
+        offset=0,
+    )
