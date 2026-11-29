@@ -144,7 +144,7 @@ export class ModalsComponent {
         return 'Nas Jams Colaborativas, você cria uma sala ao vivo com seus amigos: todo mundo vota nas faixas e o som só entra na fila quando a galera aprova!';
       }
       if (topic === 'family') {
-        return 'No Plano Família, a Conta Pai gerencia até 5 Contas Filhas com proteção automática contra músicas explícitas para menores de 18 anos!';
+        return 'No Plano Família, a Conta Pai gerencia até 3 Contas Filhas com proteção automática contra músicas explícitas para menores de 18 anos!';
       }
       return 'Ei! Que bom que você pulou aqui no Lago! Eu sou o Ribby. Testa aí embaixo como funciona o nosso Swipe Musical ou clique nos temas pra eu te contar os segredos!';
     }

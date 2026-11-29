@@ -674,5 +674,19 @@ describe('ModalsComponent', () => {
       clearAuthStorage();
       localStorage.clear();
     });
+
+    it('displays até 3 Contas Filhas in the family onboarding tutorial topic', () => {
+      TestBed.configureTestingModule({
+        providers: [
+          provideHttpClient(withInterceptors([authInterceptor])),
+          provideHttpClientTesting(),
+        ],
+      });
+      const component = TestBed.runInInjectionContext(() => new ModalsComponent());
+      component['onboardingStep'].set(1);
+      component['tutorialTopic'].set('family');
+      expect(component['ribbySpeech']()).toContain('até 3 Contas Filhas');
+      expect(component['ribbySpeech']()).not.toContain('5 Contas Filhas');
+    });
   });
 });

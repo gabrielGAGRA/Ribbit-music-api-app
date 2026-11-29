@@ -129,8 +129,8 @@
           <h3>Ative o Plano Família para gerenciar até {{ maxChildAccounts() }} contas filhas</h3>
           <p>
             No Plano Família, a sua conta atua como <strong>Conta Pai</strong>: você pode criar
-            contas filhas com e-mail, vincular contas existentes, banir gêneros ou artistas por
-            dependente e contar com filtro automático de faixas explícitas para menores de 18 anos.
+            contas filhas com e-mail, vincular contas existentes, bloquear gêneros por dependente e
+            contar com filtro automático de faixas explícitas para menores de 18 anos.
           </p>
         </div>
       </div>
@@ -262,6 +262,7 @@
                 name="childBirthDate"
                 [value]="childBirthDate()"
                 (input)="updateChildBirthDate($event)"
+                required
               />
             </label>
           </div>

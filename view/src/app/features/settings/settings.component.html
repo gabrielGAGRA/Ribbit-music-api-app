@@ -168,7 +168,7 @@
         </span>
         <div>
           <h2>Controle Parental &amp; Plano Família</h2>
-          <p>Gerencie contas filhas, cadastro por e-mail e banimentos de gêneros ou artistas</p>
+          <p>Gerencie contas filhas, cadastro por e-mail e bloqueios de gêneros</p>
         </div>
       </div>
       <button type="button" class="primary-button small-btn" (click)="goToFamily()">
@@ -375,9 +375,11 @@
     </div>
 
     <div class="danger-actions-row">
-      <button type="button" class="outline-button" (click)="openAdminConsole()">
-        Painel Administrativo
-      </button>
+      @if (state.isAdmin()) {
+        <button type="button" class="outline-button" (click)="openAdminConsole()">
+          Painel Administrativo
+        </button>
+      }
       <button class="outline-button" (click)="logout()">Sair da conta</button>
       <button class="danger-button" (click)="openDeleteModal()">Excluir conta</button>
     </div>

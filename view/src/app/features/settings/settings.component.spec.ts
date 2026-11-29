@@ -503,4 +503,19 @@ describe('SettingsComponent DOM', () => {
     ).map((el) => el.textContent?.trim());
     expect(updatedFavTags).toEqual(['MPB']);
   });
+
+  it('hides Painel Administrativo button for non-admins and shows it for admins', async () => {
+    state.isAdmin.set(false);
+    const harness = await RouterTestingHarness.create('/settings');
+    harness.detectChanges();
+
+    const root = harness.fixture.nativeElement as HTMLElement;
+    expect(root.textContent).not.toContain('Painel Administrativo');
+    expect(root.textContent).toContain('bloqueios de gêneros');
+    expect(root.textContent).not.toContain('banimentos de gêneros ou artistas');
+
+    state.isAdmin.set(true);
+    harness.detectChanges();
+    expect(root.textContent).toContain('Painel Administrativo');
+  });
 });
