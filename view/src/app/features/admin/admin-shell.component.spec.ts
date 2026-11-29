@@ -3,7 +3,7 @@ import { HttpTestingController, provideHttpClientTesting } from '@angular/common
 import { TestBed } from '@angular/core/testing';
 import type { ActivatedRouteSnapshot, RouterStateSnapshot } from '@angular/router';
 import { Router, UrlTree, provideRouter } from '@angular/router';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { adminAuthGuard } from './admin-auth.guard';
 import { AdminLoginComponent } from './login/admin-login.component';
 import { AdminShellComponent } from './admin-shell.component';
@@ -139,5 +139,76 @@ describe('Admin Auth Guard, Login & Shell', () => {
 
     shell['signOutAdmin']();
     expect(state.isAuthenticated()).toBe(false);
+  });
+
+  it('computes sectionMeta for known and fallback unknown sections, and formats single-word initials', () => {
+    const state = TestBed.inject(AdminStateService);
+    const shell = TestBed.runInInjectionContext(() => new AdminShellComponent());
+
+    expect(shell['sectionMeta']().titleHighlight).toBe('audiência da plataforma.');
+
+    shell['activeSection'].set('plans');
+    expect(shell['sectionMeta']().eyebrow).toBe('MONETIZAÇÃO & TIERS');
+
+    shell['activeSection'].set('non-existent-section');
+    expect(shell['sectionMeta']().eyebrow).toBe('PAINEL EXECUTIVO & AUDIÊNCIA');
+
+    expect(shell['adminInitials']()).toBe('AD');
+
+    state['sessionSignal'].set({
+      userId: 1,
+      email: 'root@ribbit.app',
+      displayName: 'Root',
+      isAdmin: true,
+    });
+    expect(shell['adminInitials']()).toBe('RO');
+
+    state['sessionSignal'].set({
+      userId: 1,
+      email: 'root@ribbit.app',
+      displayName: '',
+      isAdmin: true,
+    });
+    expect(shell['adminInitials']()).toBe('AD');
+  });
+
+  it('triggers auto-hydration on ngOnInit only when authenticated and not yet hydrated', () => {
+    const state = TestBed.inject(AdminStateService);
+    const shell = TestBed.runInInjectionContext(() => new AdminShellComponent());
+
+    shell.ngOnInit();
+    httpMock.expectNone('/api/admin/plans');
+
+    state['sessionSignal'].set({
+      userId: 1,
+      email: 'admin@ribbit.app',
+      displayName: 'Admin User',
+      isAdmin: true,
+    });
+
+    shell.ngOnInit();
+    flushHydration();
+    expect(state.hasHydrated()).toBe(true);
+
+    shell.ngOnInit();
+    httpMock.expectNone('/api/admin/plans');
+  });
+
+  it('syncs activeSection on NavigationEnd and navigates to /discover on openListenerApp', async () => {
+    const router = TestBed.inject(Router);
+    router.resetConfig([
+      { path: 'admin/plans', component: AdminShellComponent },
+      { path: 'discover', component: AdminShellComponent },
+    ]);
+
+    const shell = TestBed.runInInjectionContext(() => new AdminShellComponent());
+    await router.navigateByUrl('/admin/plans');
+    TestBed.flushEffects();
+
+    expect(shell['activeSection']()).toBe('plans');
+
+    const navSpy = vi.spyOn(router, 'navigate');
+    shell['openListenerApp']();
+    expect(navSpy).toHaveBeenCalledWith(['/discover']);
   });
 });

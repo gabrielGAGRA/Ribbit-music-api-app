@@ -7,6 +7,7 @@ import { TestBed } from '@angular/core/testing';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { PlaylistsComponent } from './playlists.component';
 import { AudioPlayerService } from '../../core/audio-player.service';
+import { PlaylistService } from '../../core/playlist.service';
 import { authInterceptor } from '../../core/auth.interceptor';
 import { writeAuthToken } from '../../core/auth-token.storage';
 import { RibbitStateService } from '../../core/ribbit-state.service';
@@ -677,6 +678,500 @@ describe('PlaylistsComponent', () => {
 
     expect(component['referenceExhausted']()).toBe(false);
     expect(component['activeTrack']()?.trackId).toBe(802);
+  });
+
+  it('preloads relative cover blobs via effect and resolves all getPlaylistCoverSrc branches', () => {
+    writeAuthToken('jwt-token');
+    const playlistService = TestBed.inject(PlaylistService);
+    const loadBlobSpy = vi
+      .spyOn(playlistService, 'loadCoverBlob')
+      .mockImplementation(() => undefined);
+
+    state.playlists.set([
+      {
+        id: '1',
+        playlistId: 1,
+        name: 'Relative Cover',
+        count: 0,
+        duration: '0 min',
+        coverImageUrl: '/api/playlists/1/image',
+        songs: [],
+      },
+    ]);
+    TestBed.flushEffects();
+    expect(loadBlobSpy).toHaveBeenCalledWith(1);
+
+    // Direct URL branch
+    expect(
+      component['getPlaylistCoverSrc']({
+        id: '2',
+        playlistId: 2,
+        name: 'Direct',
+        count: 0,
+        duration: '0 min',
+        coverImageUrl: 'https://example.com/cover.jpg',
+        songs: [],
+      }),
+    ).toBe('https://example.com/cover.jpg');
+
+    // Cached blob URL branch
+    playlistService.setCoverBlobUrl(1, 'blob:cached-cover-1');
+    expect(
+      component['getPlaylistCoverSrc']({
+        id: '1',
+        playlistId: 1,
+        name: 'Cached',
+        count: 0,
+        duration: '0 min',
+        coverImageUrl: '/api/playlists/1/image',
+        songs: [],
+      }),
+    ).toBe('blob:cached-cover-1');
+
+    // Uncached relative URL triggers loadCoverBlob and returns fallback
+    loadBlobSpy.mockClear();
+    const fallback = component['getPlaylistCoverSrc'](
+      {
+        id: '3',
+        playlistId: 3,
+        name: 'Uncached',
+        count: 0,
+        duration: '0 min',
+        coverImageUrl: '/api/playlists/3/image',
+        songs: [],
+      },
+      1,
+    );
+    expect(loadBlobSpy).toHaveBeenCalledWith(3);
+    expect(fallback).toContain('https://images.unsplash.com/');
+  });
+
+  it('blocks toggleSwipeMode when duration/reference blocked and refreshes playlists on toggle-off or close', () => {
+    writeAuthToken('jwt-token');
+    const track = {
+      trackId: 10,
+      title: 'Long Song',
+      artist: 'Artist',
+      genre: 'Pop',
+      time: '5:00',
+      durationSeconds: 300,
+      image: '',
+      album: 'Album',
+      year: '2024',
+      match: 90,
+    };
+
+    component['selectedPlaylist'].set({
+      id: '10',
+      playlistId: 10,
+      name: 'Capped',
+      count: 1,
+      duration: '5 min',
+      maxDurationSeconds: 300,
+      totalDurationSeconds: 300,
+      songs: [track],
+    });
+    const notifySpy = vi.spyOn(state, 'notify');
+    component['toggleSwipeMode']();
+    expect(component['isSwipeMode']()).toBe(false);
+    expect(notifySpy).toHaveBeenCalledWith(
+      'Esta playlist já atingiu o limite de duração. Remova uma faixa para continuar.',
+    );
+
+    // Uncap and enter swipe mode, modify deck, then toggle off -> refreshPlaylists
+    component['selectedPlaylist'].set({
+      id: '10',
+      playlistId: 10,
+      name: 'Uncapped',
+      count: 1,
+      duration: '5 min',
+      songs: [track],
+    });
+    component['deckCandidates'].set([{ ...track, trackId: 11, title: 'Candidate' }]);
+    component['toggleSwipeMode']();
+    expect(component['isSwipeMode']()).toBe(true);
+
+    const refreshSpy = vi.spyOn(state, 'refreshPlaylists').mockImplementation(() => undefined);
+    component['swipeDeckTrack']('like');
+    httpMock.expectOne('/api/playlists/10/swipe-add').flush({ success: true });
+
+    component['toggleSwipeMode']();
+    expect(component['isSwipeMode']()).toBe(false);
+    expect(refreshSpy).toHaveBeenCalledTimes(1);
+
+    // Modifying again and calling closePlaylistView also refreshes playlists
+    component['toggleSwipeMode']();
+    component['deckCandidates'].set([{ ...track, trackId: 12, title: 'Candidate 2' }]);
+    component['deckCursor'].set(0);
+    component['swipeDeckTrack']('like');
+    httpMock.expectOne('/api/playlists/10/swipe-add').flush({ success: true });
+    component['closePlaylistView']();
+    expect(refreshSpy).toHaveBeenCalledTimes(2);
+  });
+
+  it('handles duration-cap short-circuit, 500 deck error, reference exhaustion, livre cursor reset, next page, and offline loadMoreRecommendations', () => {
+    writeAuthToken('jwt-token');
+    const track = {
+      trackId: 10,
+      title: 'Song',
+      artist: 'Artist',
+      genre: 'Pop',
+      time: '5:00',
+      durationSeconds: 300,
+      image: '',
+      album: 'Album',
+      year: '2024',
+      match: 90,
+    };
+
+    // openPlaylistView when duration limit already reached skips /deck
+    component['openPlaylistView']({
+      id: '30',
+      playlistId: 30,
+      name: 'Full',
+      count: 1,
+      duration: '5 min',
+      maxDurationSeconds: 300,
+      totalDurationSeconds: 300,
+      songs: [track],
+    });
+    httpMock.expectNone('/api/playlists/30/deck?limit=25');
+    httpMock.expectOne('/api/playlists/30').flush({
+      playlist_id: 30,
+      user_id: 1,
+      name: 'Full',
+      description: null,
+      max_duration_seconds: 300,
+      is_exported: false,
+      spotify_playlist_id: null,
+      total_duration_seconds: 300,
+      tracks: [
+        {
+          track_id: 10,
+          title: 'Song',
+          artist: 'Artist',
+          genre: 'Pop',
+          duration_seconds: 300,
+        },
+      ],
+    });
+    expect(component['isDurationLimitReached']()).toBe(true);
+    expect(component['formatMaxDuration'](300)).toBe('5 min');
+    expect(component['transitionToAdditionalOrBlock']()).toBe(false);
+    component['loadPlaylistDeck']();
+    expect(component['deckCandidates']()).toEqual([]);
+    component['loadMoreRecommendations']();
+
+    // 500 error fallback on loadPlaylistDeck
+    component['selectedPlaylist'].set({
+      id: '31',
+      playlistId: 31,
+      name: 'ErrDeck',
+      count: 0,
+      duration: '0 min',
+      referenceSource: 'curtidas',
+      songs: [],
+    });
+    component['loadPlaylistDeck']();
+    httpMock
+      .expectOne('/api/playlists/31/deck?limit=25')
+      .flush({ detail: 'Server Error' }, { status: 500, statusText: 'Server Error' });
+    expect(component['isLoadingDeck']()).toBe(false);
+    expect(component['deckCandidates']()).toEqual([]);
+
+    // Empty items with referenceSource: 'curtidas' exhausts reference
+    component['loadPlaylistDeck']();
+    httpMock
+      .expectOne('/api/playlists/31/deck?limit=25')
+      .flush({ items: [], next_cursor: null, has_more: false });
+    expect(component['referenceExhausted']()).toBe(true);
+
+    // Empty items with referenceSource: 'livre' and cursorId !== undefined resets cursor
+    component['referenceExhausted'].set(false);
+    component['selectedPlaylist'].set({
+      id: '32',
+      playlistId: 32,
+      name: 'Livre',
+      count: 0,
+      duration: '0 min',
+      referenceSource: 'livre',
+      songs: [],
+    });
+    component['loadPlaylistDeck'](50);
+    httpMock
+      .expectOne('/api/playlists/32/deck?limit=25&cursor_id=50')
+      .flush({ items: [], next_cursor: null, has_more: false });
+    httpMock.expectOne('/api/playlists/32/deck?limit=25').flush({
+      items: [
+        {
+          track_id: 99,
+          title: 'Page 1',
+          artist: 'Artist',
+          genre: 'Pop',
+          duration_seconds: 180,
+        },
+      ],
+      next_cursor: 100,
+      has_more: true,
+    });
+    expect(component['deckCandidates']().length).toBe(1);
+
+    // Advancing past end with deckNextCursor fetches next page
+    component['swipeDeckTrack']('dislike');
+    httpMock.expectOne('/api/playlists/32/deck?limit=25&cursor_id=100').flush({
+      items: [],
+      next_cursor: null,
+      has_more: false,
+    });
+
+    // Offline loadMoreRecommendations with and without songs
+    localStorage.clear();
+    component['selectedPlaylist'].set({
+      id: 'local',
+      name: 'Local',
+      count: 0,
+      duration: '0 min',
+      songs: [],
+    });
+    state.songs.set([track]);
+    component['loadMoreRecommendations']();
+    expect(component['deckCandidates']().length).toBe(1);
+
+    state.songs.set([]);
+    component['loadMoreRecommendations']();
+    expect(component['deckCandidates']()).toEqual([]);
+    component['selectedPlaylist'].set(null);
+    expect(
+      (
+        component as unknown as { playlistReferenceConfig: () => unknown }
+      ).playlistReferenceConfig(),
+    ).toEqual({ hasSourcePlaylist: false, referenceSource: null });
+  });
+
+  it('handles cover upload error, offline swipeDeckTrack, and POST /swipe-add rollback', () => {
+    writeAuthToken('jwt-token');
+    const track = {
+      trackId: 101,
+      title: 'Track 101',
+      artist: 'Artist',
+      genre: 'Indie',
+      time: '3:00',
+      durationSeconds: 180,
+      image: '',
+      album: 'Album',
+      year: '2024',
+      match: 90,
+    };
+    component['selectedPlaylist'].set({
+      id: '40',
+      playlistId: 40,
+      name: 'SyncTest',
+      count: 0,
+      duration: '0 min',
+      songs: [],
+    });
+
+    // Cover upload error
+    const file = new File(['bytes'], 'bad.jpg', { type: 'image/jpeg' });
+    component['uploadPlaylistCover']({ target: { files: [file] } } as unknown as Event);
+    httpMock
+      .expectOne('/api/playlists/40/image')
+      .flush({ detail: 'Upload failed' }, { status: 500, statusText: 'Server Error' });
+    expect(component['isUploadingCover']()).toBe(false);
+    expect(state.toast()).toContain('Upload failed');
+
+    // POST /swipe-add error triggers syncPlaylistAfterAddError rollback
+    component['deckCandidates'].set([track]);
+    component['deckCursor'].set(0);
+    component['swipeDeckTrack']('like');
+    httpMock
+      .expectOne('/api/playlists/40/swipe-add')
+      .flush({ detail: 'Add failed' }, { status: 500, statusText: 'Server Error' });
+    httpMock.expectOne('/api/playlists/40').flush({
+      playlist_id: 40,
+      user_id: 1,
+      name: 'SyncTest',
+      description: null,
+      max_duration_seconds: null,
+      is_exported: false,
+      spotify_playlist_id: null,
+      total_duration_seconds: 0,
+      tracks: [],
+    });
+    expect(component['selectedPlaylist']()?.songs).toEqual([]);
+
+    // Offline swipeDeckTrack updates locally without HTTP
+    localStorage.clear();
+    component['deckCandidates'].set([track]);
+    component['deckCursor'].set(0);
+    component['swipeDeckTrack']('like');
+    httpMock.expectNone('/api/playlists/40/swipe-add');
+    expect(component['selectedPlaylist']()?.songs?.length).toBe(1);
+  });
+
+  it('handles pointer drag thresholds (>65, <-65, snapback) and preventNativeDrag', () => {
+    const track = {
+      trackId: 201,
+      title: 'Drag Track',
+      artist: 'Artist',
+      genre: 'Pop',
+      time: '3:00',
+      image: '',
+      album: 'Album',
+      year: '2024',
+      match: 90,
+    };
+    component['selectedPlaylist'].set({
+      id: 'local-drag',
+      name: 'Drag List',
+      count: 0,
+      duration: '0 min',
+      songs: [],
+    });
+    component['deckCandidates'].set([
+      track,
+      { ...track, trackId: 202, title: 'Drag 2' },
+      { ...track, trackId: 203, title: 'Drag 3' },
+    ]);
+    component['deckCursor'].set(0);
+
+    const preventSpy = vi.fn();
+    component['preventNativeDrag']({ preventDefault: preventSpy } as unknown as Event);
+    expect(preventSpy).toHaveBeenCalledTimes(1);
+
+    const cardEl = document.createElement('div');
+    const startDrag = (clientX: number): void => {
+      component['startDeckCardDrag']({
+        clientX,
+        clientY: 0,
+        pointerId: 1,
+        cancelable: true,
+        preventDefault: () => undefined,
+        target: cardEl,
+        currentTarget: cardEl,
+      } as unknown as PointerEvent);
+    };
+
+    // Snapback when |x| <= 65
+    startDrag(0);
+    component['moveDeckCardDrag']({ clientX: 30, clientY: 10 } as unknown as PointerEvent);
+    expect(component['deckCardTransform']()).toBe('translate(30px, 10px) rotate(1deg)');
+    component['finishDeckCardDrag']({ clientX: 30, clientY: 10 } as unknown as PointerEvent);
+    expect(component['deckCursor']()).toBe(0);
+    expect(component['deckCardTransform']()).toBe('');
+
+    // Swipe like when x > 65
+    startDrag(0);
+    component['finishDeckCardDrag']({ clientX: 80, clientY: 0 } as unknown as PointerEvent);
+    expect(component['deckCursor']()).toBe(1);
+
+    // Swipe dislike when x < -65
+    startDrag(100);
+    component['finishDeckCardDrag']({ clientX: 20, clientY: 0 } as unknown as PointerEvent);
+    expect(component['deckCursor']()).toBe(2);
+
+    // Ignores non-primary pointer events, swallows setPointerCapture errors, and preserves drag on synthetic (0,0) pointerup
+    const throwingCard = document.createElement('div');
+    Object.defineProperty(throwingCard, 'setPointerCapture', {
+      value: () => {
+        throw new Error('Not supported');
+      },
+      configurable: true,
+    });
+    component['startDeckCardDrag']({
+      isPrimary: false,
+      clientX: 0,
+      clientY: 0,
+      pointerId: 2,
+      target: throwingCard,
+      currentTarget: throwingCard,
+    } as unknown as PointerEvent);
+    expect(component['isDragging']()).toBe(false);
+
+    component['startDeckCardDrag']({
+      isPrimary: true,
+      clientX: 0,
+      clientY: 0,
+      pointerId: 1,
+      cancelable: false,
+      target: throwingCard,
+      currentTarget: throwingCard,
+    } as unknown as PointerEvent);
+    expect(component['isDragging']()).toBe(true);
+    component['moveDeckCardDrag']({ clientX: 80, clientY: 0 } as unknown as PointerEvent);
+    component['finishDeckCardDrag']({
+      isPrimary: false,
+      clientX: 0,
+      clientY: 0,
+    } as unknown as PointerEvent);
+    expect(component['isDragging']()).toBe(true);
+    component['finishDeckCardDrag']({
+      clientX: 0,
+      clientY: 0,
+      isTrusted: false,
+    } as unknown as PointerEvent);
+    expect(component['isDragging']()).toBe(false);
+    expect(component['deckCursor']()).toBe(3);
+  });
+
+  it('handles Spotify export guards and removeTrackFromCurrent DELETE error', () => {
+    state.spotifyId.set(null);
+    component['exportPlaylist'](50, 'No Link', new Event('click'));
+    expect(state.activeModal()).toBe('spotify-connect');
+
+    // Linked Spotify without auth token
+    state.spotifyId.set('sp_linked');
+    localStorage.clear();
+    component['exportPlaylist'](50, 'No Auth');
+    expect(component['isExportingSpotify']()).toBe(false);
+    expect(state.toast()).toContain('Vincule uma playlist salva no servidor');
+
+    // Generic 500 error on export
+    writeAuthToken('jwt-token');
+    component['exportPlaylist'](50, 'Fail Export');
+    httpMock
+      .expectOne('/api/playlists/50/export-spotify')
+      .flush({ detail: 'Spotify down' }, { status: 500, statusText: 'Server Error' });
+    expect(component['isExportingSpotify']()).toBe(false);
+    expect(state.toast()).toContain('Spotify down');
+
+    // exportCurrentToSpotify with unsaved playlist (no playlistId)
+    component['selectedPlaylist'].set({
+      id: 'local-only',
+      name: 'Local Only',
+      count: 0,
+      duration: '0 min',
+      songs: [],
+    });
+    component['exportCurrentToSpotify']();
+    expect(state.toast()).toContain('Vincule uma playlist salva no servidor');
+
+    // removeTrackFromCurrent DELETE error
+    component['selectedPlaylist'].set({
+      id: '60',
+      playlistId: 60,
+      name: 'Del Err',
+      count: 1,
+      duration: '3 min',
+      songs: [
+        {
+          trackId: 601,
+          title: 'Track 601',
+          artist: 'Artist',
+          genre: 'Pop',
+          time: '3:00',
+          image: '',
+          album: 'Album',
+          year: '2024',
+          match: 90,
+        },
+      ],
+    });
+    component['removeTrackFromCurrent'](0);
+    httpMock
+      .expectOne('/api/playlists/60/tracks/601')
+      .flush({ detail: 'Delete failed' }, { status: 500, statusText: 'Server Error' });
+    expect(state.toast()).toContain('Delete failed');
   });
 });
 

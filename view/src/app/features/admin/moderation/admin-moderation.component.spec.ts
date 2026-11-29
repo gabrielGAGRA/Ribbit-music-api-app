@@ -1,7 +1,7 @@
 import { provideHttpClient } from '@angular/common/http';
 import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
 import { TestBed } from '@angular/core/testing';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { AdminModerationComponent } from './admin-moderation.component';
 import { AdminStateService } from '../admin-state.service';
 
@@ -460,6 +460,163 @@ describe('AdminModerationComponent', () => {
     expect(component['showCreateTrackForm']()).toBe(false);
     expect(component['catalogActionStatus']()).toContain('Lagoa Serena');
     expect(state.activeTracks().some((t) => t.trackId === 999)).toBe(true);
+
+    component.ngOnDestroy();
+  });
+
+  it('debounces updateTrackQuery by 300ms, cancels pending debounce on searchTracks, and clears catalogActionStatus after 4000ms', () => {
+    vi.useFakeTimers();
+    try {
+      const state = TestBed.inject(AdminStateService);
+      hydrateWithSampleData(state);
+      const component = TestBed.runInInjectionContext(() => new AdminModerationComponent());
+
+      const input = document.createElement('input');
+      input.value = 'rock';
+      component['updateTrackQuery']({ target: input } as unknown as Event);
+      input.value = 'jazz';
+      component['updateTrackQuery']({ target: input } as unknown as Event);
+      httpMock.expectNone('/api/admin/tracks?limit=100&query=rock');
+
+      vi.advanceTimersByTime(300);
+      httpMock.expectOne('/api/admin/tracks?limit=100&query=jazz').flush([]);
+
+      input.value = 'pop';
+      component['updateTrackQuery']({ target: input } as unknown as Event);
+      component['searchTracks']('pop');
+      httpMock.expectOne('/api/admin/tracks?limit=100&query=pop').flush([]);
+
+      component['compactCatalog']();
+      httpMock.expectOne('/api/admin/catalog/compact').flush({
+        new_version: 11,
+        message: 'Compactado.',
+      });
+      expect(component['catalogActionStatus']()).toBe('Compactado.');
+
+      vi.advanceTimersByTime(4000);
+      expect(component['catalogActionStatus']()).toBe('');
+
+      component.ngOnDestroy();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('handles unknown sort fallback, updateTextSignal, form close reset, and empty external search validation', () => {
+    const state = TestBed.inject(AdminStateService);
+    hydrateWithSampleData(state);
+    const component = TestBed.runInInjectionContext(() => new AdminModerationComponent());
+
+    component['updateCatalogSort']({
+      target: { value: 'unknown_sort' },
+    } as unknown as Event);
+    expect(component['catalogSort']()).toBe('id_asc');
+    httpMock.expectOne('/api/admin/tracks?limit=100').flush([]);
+
+    const input = document.createElement('input');
+    input.value = 'Disco Teste';
+    component['updateTextSignal'](component['manualAlbum'], { target: input } as unknown as Event);
+    expect(component['manualAlbum']()).toBe('Disco Teste');
+
+    component['toggleCreateTrackForm']();
+    expect(component['showCreateTrackForm']()).toBe(true);
+    component['newTrackTitle'].set('Faixa Rascunho');
+    component['manualGenre'].set('Indie');
+    component['manualExplicit'].set(true);
+
+    component['toggleCreateTrackForm']();
+    expect(component['showCreateTrackForm']()).toBe(false);
+    expect(component['newTrackTitle']()).toBe('');
+    expect(component['manualGenre']()).toBe('');
+    expect(component['manualAlbum']()).toBe('');
+    expect(component['manualExplicit']()).toBe(false);
+
+    component['searchExternalTracks'](new Event('submit'));
+    expect(component['moderationError']()).toContain('Informe o título ou o artista');
+
+    component.ngOnDestroy();
+  });
+
+  it('surfaces HTTP error callbacks across moderation actions and catalog operations', () => {
+    const state = TestBed.inject(AdminStateService);
+    hydrateWithSampleData(state);
+    const component = TestBed.runInInjectionContext(() => new AdminModerationComponent());
+    const track = state.activeTracks()[0]!;
+
+    component['removeReview'](502);
+    httpMock
+      .expectOne('/api/admin/reviews/502')
+      .flush({ detail: 'Err review' }, { status: 400, statusText: 'Bad' });
+    expect(component['moderationError']()).toBeTruthy();
+
+    component['compactCatalog']();
+    httpMock
+      .expectOne('/api/admin/catalog/compact')
+      .flush({ detail: 'Err compact' }, { status: 500, statusText: 'Err' });
+    expect(component['isCompacting']()).toBe(false);
+    expect(component['catalogActionStatus']()).toBe('');
+    expect(component['moderationError']()).toBeTruthy();
+
+    component['syncCatalog']();
+    httpMock
+      .expectOne('/api/admin/catalog/sync?force=false')
+      .flush({ detail: 'Err sync' }, { status: 500, statusText: 'Err' });
+    expect(component['isSyncing']()).toBe(false);
+    expect(component['catalogActionStatus']()).toBe('');
+    expect(component['moderationError']()).toBeTruthy();
+
+    component['editGenreDraft'].set('Samba');
+    component['saveGenre'](track.trackId);
+    httpMock
+      .expectOne(`/api/admin/tracks/${track.trackId}/genre`)
+      .flush({ detail: 'Err genre' }, { status: 400, statusText: 'Bad' });
+    expect(component['moderationError']()).toBeTruthy();
+
+    component['newTrackTitle'].set('Faixa Erro');
+    component['newTrackArtist'].set('Artista Erro');
+    component['manualGenre'].set('Rock');
+    component['manualDurationSeconds'].set('200');
+    component['submitManualTrack'](new Event('submit'));
+    httpMock
+      .expectOne('/api/admin/tracks')
+      .flush({ detail: 'Err create' }, { status: 400, statusText: 'Bad' });
+    expect(component['isCreatingManualTrack']()).toBe(false);
+    expect(component['moderationError']()).toBeTruthy();
+
+    component['searchExternalTracks'](new Event('submit'));
+    httpMock
+      .expectOne(
+        '/api/admin/tracks/external-search?limit=10&title=Faixa%20Erro&artist=Artista%20Erro',
+      )
+      .flush({ detail: 'Err external' }, { status: 502, statusText: 'Bad Gateway' });
+    expect(component['isSearchingExternal']()).toBe(false);
+    expect(component['moderationError']()).toBeTruthy();
+
+    component['addCandidateToDelta']({
+      title: 'Candidate',
+      artist: 'Artist',
+      durationSeconds: 180,
+      genre: 'Pop',
+      spotifyId: 'sp-err',
+      album: null,
+      country: null,
+      releaseYear: null,
+      coverUrl: null,
+      itunesPreviewUrl: null,
+      explicit: false,
+      alreadyInCatalog: false,
+    });
+    httpMock
+      .expectOne('/api/admin/tracks')
+      .flush({ detail: 'Err candidate' }, { status: 400, statusText: 'Bad' });
+    expect(component['addingCandidateKey']()).toBeNull();
+    expect(component['moderationError']()).toBeTruthy();
+
+    component['searchTracks']('falha');
+    httpMock
+      .expectOne('/api/admin/tracks?limit=100&query=falha')
+      .flush({ detail: 'Err search' }, { status: 500, statusText: 'Err' });
+    expect(component['moderationError']()).toBeTruthy();
 
     component.ngOnDestroy();
   });

@@ -110,4 +110,36 @@ describe('AdminPlansComponent', () => {
     expect(component['editingPlanId']()).toBeNull();
     expect(component['formError']()).toBe('');
   });
+
+  it('formats BRL price and resolves subscriber count for present vs absent plans', () => {
+    const state = TestBed.inject(AdminStateService);
+    state.hydrateFromBackend();
+    httpMock.expectOne('/api/admin/plans').flush([]);
+    httpMock.expectOne('/api/admin/dashboard').flush({
+      total_users: 10,
+      estimated_net_revenue: 100,
+      users_by_plan: { Free: 7 },
+      revenue_by_plan: { Free: 0 },
+    });
+    httpMock.expectOne('/api/admin/audience').flush({
+      total_users: 10,
+      total_tracks: 0,
+      active_tracks: 0,
+      blocked_genres: {},
+    });
+    httpMock.expectOne('/api/admin/users').flush([]);
+    httpMock.expectOne('/api/admin/administrators').flush([]);
+    httpMock.expectOne('/api/admin/tracks?limit=100').flush([]);
+    httpMock.expectOne('/api/admin/blocked-tracks').flush([]);
+    httpMock.expectOne('/api/admin/reviews').flush([]);
+
+    const component = TestBed.runInInjectionContext(() => new AdminPlansComponent());
+
+    const formatted = component['formatPrice'](27.9);
+    expect(formatted).toContain('27,90');
+    expect(formatted).toContain('R$');
+
+    expect(component['subscriberCount']('Free')).toBe(7);
+    expect(component['subscriberCount']('Premium')).toBe(0);
+  });
 });

@@ -3,7 +3,7 @@ import { resolve } from 'node:path';
 import { provideHttpClient, withInterceptors } from '@angular/common/http';
 import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
 import { TestBed } from '@angular/core/testing';
-import { beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Song } from '@ribbit/shared-types';
 import { ExploreComponent } from './explore.component';
 import { ExploreFilterStateService } from './explore-filter-state.service';
@@ -39,6 +39,11 @@ describe('ExploreComponent', () => {
     });
     TestBed.inject(RibbitStateService).songs.set(TEST_SONGS);
     component = TestBed.runInInjectionContext(() => new ExploreComponent());
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.restoreAllMocks();
   });
 
   it('should filter songs based on search query', () => {
@@ -437,5 +442,345 @@ describe('ExploreComponent', () => {
     httpMock.match('/api/reviews/feed').forEach((r) => {
       r.flush([]);
     });
+  });
+
+  it('debounces search effect by 500ms, cancels pending/in-flight requests, and clears results', () => {
+    vi.useFakeTimers();
+    writeAuthToken('jwt-search-token');
+    const httpMock = TestBed.inject(HttpTestingController);
+
+    component['query'].set('Blo');
+    TestBed.flushEffects();
+    vi.advanceTimersByTime(300);
+    httpMock.expectNone((r) => r.url === '/api/tracks/search');
+
+    // Changing query before 500ms triggers onCleanup and cancels the previous timer
+    component['query'].set('Bloom');
+    TestBed.flushEffects();
+    vi.advanceTimersByTime(499);
+    httpMock.expectNone((r) => r.url === '/api/tracks/search');
+
+    vi.advanceTimersByTime(1);
+    const req1 = httpMock.expectOne(
+      (r) => r.url === '/api/tracks/search' && r.params.get('query') === 'Bloom',
+    );
+    expect(component['isSearching']()).toBe(true);
+
+    // Calling triggerSearch while req1 is in-flight cancels req1
+    component['query'].set('Odesza');
+    component['triggerSearch']();
+    expect(req1.cancelled).toBe(true);
+
+    const req2 = httpMock.expectOne(
+      (r) => r.url === '/api/tracks/search' && r.params.get('query') === 'Odesza',
+    );
+    req2.flush([
+      {
+        track_id: 55,
+        title: 'Odesza Track',
+        artist: 'Odesza',
+        genre: 'Electronic',
+        duration_seconds: 180,
+      },
+    ]);
+    expect(component['isSearching']()).toBe(false);
+    expect(component['filteredSongs']().map((s) => s.title)).toEqual(['Odesza Track']);
+
+    // Clearing search resets serverSearchResults to null
+    component['clearQuery']();
+    TestBed.flushEffects();
+    expect(component['hasActiveSearch']()).toBe(false);
+    expect(component['filteredSongs']()).toEqual([]);
+  });
+
+  it('sorts locally by rating_desc/rating_asc and excludes by genre, duration, and year', () => {
+    const state = TestBed.inject(RibbitStateService);
+    const filters = TestBed.inject(ExploreFilterStateService);
+    state.songs.set([
+      {
+        trackId: 1,
+        title: 'Low Rated',
+        artist: 'A',
+        genre: 'Pop',
+        time: '3:00',
+        durationSeconds: 180,
+        image: '',
+        album: 'Alb',
+        year: '2020',
+        match: 80,
+        averageRating: 2.5,
+      },
+      {
+        trackId: 2,
+        title: 'High Rated',
+        artist: 'B',
+        genre: 'Pop',
+        time: '3:00',
+        durationSeconds: 180,
+        image: '',
+        album: 'Alb',
+        year: '2020',
+        match: 90,
+        averageRating: 4.9,
+      },
+      {
+        trackId: 3,
+        title: 'Unrated',
+        artist: 'C',
+        genre: 'Pop',
+        time: '3:00',
+        durationSeconds: 180,
+        image: '',
+        album: 'Alb',
+        year: '2020',
+        match: 70,
+      },
+      {
+        trackId: 4,
+        title: 'Wrong Genre',
+        artist: 'D',
+        genre: 'Rock',
+        time: '3:00',
+        durationSeconds: 180,
+        image: '',
+        album: 'Alb',
+        year: '2020',
+        match: 70,
+      },
+      {
+        trackId: 5,
+        title: 'Invalid Duration',
+        artist: 'E',
+        genre: 'Pop',
+        time: 'invalid',
+        image: '',
+        album: 'Alb',
+        year: '2020',
+        match: 70,
+      },
+      {
+        trackId: 6,
+        title: 'Too Short',
+        artist: 'F',
+        genre: 'Pop',
+        time: '0:30',
+        durationSeconds: 30,
+        image: '',
+        album: 'Alb',
+        year: '2020',
+        match: 70,
+      },
+      {
+        trackId: 7,
+        title: 'Too Long',
+        artist: 'G',
+        genre: 'Pop',
+        time: '8:00',
+        durationSeconds: 480,
+        image: '',
+        album: 'Alb',
+        year: '2020',
+        match: 70,
+      },
+      {
+        trackId: 8,
+        title: 'NaN Year',
+        artist: 'H',
+        genre: 'Pop',
+        time: '3:00',
+        durationSeconds: 180,
+        image: '',
+        album: 'Alb',
+        year: 'unknown',
+        match: 70,
+      },
+      {
+        trackId: 9,
+        title: 'Too Old',
+        artist: 'I',
+        genre: 'Pop',
+        time: '3:00',
+        durationSeconds: 180,
+        image: '',
+        album: 'Alb',
+        year: '1999',
+        match: 70,
+      },
+      {
+        trackId: 10,
+        title: 'Too New',
+        artist: 'J',
+        genre: 'Pop',
+        time: '3:00',
+        durationSeconds: 180,
+        image: '',
+        album: 'Alb',
+        year: '2025',
+        match: 70,
+      },
+    ]);
+
+    state.searchFilterGenre.set('Pop');
+    filters.minDuration.set(60);
+    filters.maxDuration.set(300);
+    state.searchFilterStartDate.set('2010-01-01');
+    state.searchFilterEndDate.set('2022-12-31');
+
+    const descSelect = document.createElement('select');
+    descSelect.innerHTML =
+      '<option value="rating_desc">rating_desc</option><option value="rating_asc">rating_asc</option>';
+    descSelect.value = 'rating_desc';
+    component['updateSearchSort']({ target: descSelect } as unknown as Event);
+    expect(component['filteredSongs']().map((s) => s.title)).toEqual([
+      'High Rated',
+      'Low Rated',
+      'Unrated',
+    ]);
+
+    descSelect.value = 'rating_asc';
+    component['updateSearchSort']({ target: descSelect } as unknown as Event);
+    expect(component['filteredSongs']().map((s) => s.title)).toEqual([
+      'Low Rated',
+      'High Rated',
+      'Unrated',
+    ]);
+  });
+
+  it('sorts community reviews by rating_desc, rating_asc, oldest, recent, and likes', () => {
+    const httpMock = TestBed.inject(HttpTestingController);
+    const songService = TestBed.inject(SongService);
+    songService.loadCommunityFeed({ sortBy: 'recent' }).subscribe();
+    httpMock
+      .expectOne((r) => r.url === '/api/reviews/feed')
+      .flush([
+        {
+          review_id: 1,
+          user_id: 1,
+          track_id: 1,
+          rating: 4,
+          text: 'Tie low likes',
+          likes_count: 1,
+          is_deleted: false,
+          created_at: '2026-01-03T00:00:00Z',
+          author_name: 'A',
+        },
+        {
+          review_id: 2,
+          user_id: 2,
+          track_id: 1,
+          rating: 4,
+          text: 'Tie high likes',
+          likes_count: 10,
+          is_deleted: false,
+          created_at: '2026-01-01T00:00:00Z',
+          author_name: 'B',
+        },
+        {
+          review_id: 3,
+          user_id: 3,
+          track_id: 1,
+          rating: 5,
+          text: 'Top rated',
+          likes_count: 3,
+          is_deleted: false,
+          created_at: '2026-01-02T00:00:00Z',
+          author_name: 'C',
+        },
+      ]);
+
+    component['reviewSort'].set('rating_desc');
+    expect(component['displayedReviews']().map((r) => r.id)).toEqual([3, 2, 1]);
+
+    component['reviewSort'].set('rating_asc');
+    expect(component['displayedReviews']().map((r) => r.id)).toEqual([2, 1, 3]);
+
+    component['reviewSort'].set('oldest');
+    expect(component['displayedReviews']().map((r) => r.id)).toEqual([2, 3, 1]);
+
+    component['reviewSort'].set('recent');
+    expect(component['displayedReviews']().map((r) => r.id)).toEqual([1, 3, 2]);
+  });
+
+  it('sends authenticated likeReview request and keeps optimistic state on transient error', () => {
+    writeAuthToken('jwt-token');
+    const httpMock = TestBed.inject(HttpTestingController);
+
+    component['toggleReviewLike'](77);
+    expect(component['reviewLikes']()[77]).toBe(true);
+
+    const req = httpMock.expectOne('/api/reviews/77/like');
+    expect(req.request.method).toBe('POST');
+    req.flush({ detail: 'Transient error' }, { status: 500, statusText: 'Server Error' });
+    expect(component['reviewLikes']()[77]).toBe(true);
+
+    // Second toggle unlikes locally without an HTTP call
+    component['toggleReviewLike'](77);
+    expect(component['reviewLikes']()[77]).toBe(false);
+    httpMock.expectNone('/api/reviews/77/like');
+  });
+
+  it('blocks selectSong, likeAndSaveTrack, and openSongDetails for minor-restricted tracks', () => {
+    const httpMock = TestBed.inject(HttpTestingController);
+    const state = TestBed.inject(RibbitStateService);
+    vi.spyOn(state, 'isSongRestrictedForMinor').mockReturnValue(true);
+    const notifySpy = vi.spyOn(state, 'notifyMinorSongRestriction');
+
+    const explicitSong: Song = {
+      trackId: 88,
+      title: 'Explicit Track',
+      artist: 'Artist',
+      genre: 'Trap',
+      time: '3:00',
+      image: '',
+      album: 'Album',
+      year: '2024',
+      match: 90,
+      explicit: true,
+    };
+
+    component['selectSong'](explicitSong);
+    component['likeAndSaveTrack'](explicitSong);
+    component['openSongDetails'](explicitSong);
+
+    expect(notifySpy).toHaveBeenCalledTimes(3);
+    httpMock.expectNone('/api/reviews/88/like-and-save');
+    expect(state.activeModal()).toBeNull();
+  });
+
+  it('handles 403 minor restriction and 500 errors in likeAndSaveTrack', () => {
+    const httpMock = TestBed.inject(HttpTestingController);
+    const state = TestBed.inject(RibbitStateService);
+    const restrictionSpy = vi.spyOn(state, 'notifyMinorSongRestriction');
+    const notifySpy = vi.spyOn(state, 'notify');
+
+    const song: Song = {
+      trackId: 42,
+      title: 'Restricted Track',
+      artist: 'Artist',
+      genre: 'Pop',
+      time: '3:12',
+      image: '',
+      album: 'Album',
+      year: '2024',
+      match: 95,
+    };
+
+    component['likeAndSaveTrack'](song);
+    const req403 = httpMock.expectOne('/api/reviews/42/like-and-save');
+    req403.flush(
+      { detail: 'Track is restricted for minor users.' },
+      { status: 403, statusText: 'Forbidden' },
+    );
+    expect(restrictionSpy).toHaveBeenCalledWith(song);
+    expect(notifySpy).toHaveBeenCalled();
+
+    restrictionSpy.mockClear();
+    notifySpy.mockClear();
+
+    component['likeAndSaveTrack'](song);
+    const req500 = httpMock.expectOne('/api/reviews/42/like-and-save');
+    req500.flush({ detail: 'Server failed' }, { status: 500, statusText: 'Server Error' });
+    expect(restrictionSpy).not.toHaveBeenCalled();
+    expect(notifySpy).toHaveBeenCalled();
   });
 });

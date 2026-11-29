@@ -4,7 +4,7 @@ import { provideHttpClient, withInterceptors } from '@angular/common/http';
 import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
 import { NO_ERRORS_SCHEMA, provideZonelessChangeDetection } from '@angular/core';
 import { TestBed } from '@angular/core/testing';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { authInterceptor } from '../../core/auth.interceptor';
 import { clearAuthStorage, writeAuthToken } from '../../core/auth-token.storage';
 import { RibbitStateService } from '../../core/ribbit-state.service';
@@ -393,6 +393,183 @@ describe('FamilyComponent', () => {
     component['openParentalControls'](added);
     component['removeChildAccount'](added);
     expect(component['familyMembers']().length).toBe(0);
+  });
+
+  it('parses ISO timestamps, rejects invalid birthdates, applies age-- before birthday, and handles age null/0 with birthDate', () => {
+    vi.useFakeTimers();
+    try {
+      vi.setSystemTime(new Date(2026, 5, 15, 12, 0, 0));
+
+      component['childBirthDate'].set('2010-01-15T12:00:00Z');
+      expect(component['calculatedChildAge']()).toBe(16);
+
+      component['childBirthDate'].set('not-a-valid-date');
+      expect(component['calculatedChildAge']()).toBeNull();
+
+      // Birthday later in the same year triggers age-- (2026 - 2008 = 18 -> 17)
+      component['childBirthDate'].set('2008-08-20');
+      expect(component['calculatedChildAge']()).toBe(17);
+      expect(component['isNewChildMinor']()).toBe(true);
+
+      // Birthday later in the same month triggers age--
+      component['childBirthDate'].set('2008-06-20');
+      expect(component['calculatedChildAge']()).toBe(17);
+
+      const nullAgeAdult = {
+        userId: 30,
+        email: 'adulto@familia.com',
+        displayName: 'Adulto',
+        age: null,
+        planId: 3,
+        birthDate: '2006-01-10',
+        primaryAccountId: 1,
+        blockedGenres: [],
+        blockedArtists: [],
+        isAdmin: false,
+      };
+      expect(component['isMemberMinor'](nullAgeAdult)).toBe(false);
+      expect(component['getMemberAgeLabel'](nullAgeAdult)).toBe('20 anos');
+
+      const zeroAgeWithBirthDate = {
+        ...nullAgeAdult,
+        userId: 31,
+        age: 0,
+        birthDate: '2012-01-10',
+      };
+      expect(component['isMemberMinor'](zeroAgeWithBirthDate)).toBe(true);
+      expect(component['getMemberAgeLabel'](zeroAgeWithBirthDate)).toBe('14 anos');
+
+      const nullAgeNoBirthDate = {
+        ...nullAgeAdult,
+        userId: 32,
+        age: null,
+        birthDate: null,
+      };
+      expect(component['isMemberMinor'](nullAgeNoBirthDate)).toBe(true);
+      expect(component['getMemberAgeLabel'](nullAgeNoBirthDate)).toBe('Idade não informada');
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('returns current plan label from familyTierLabel() for non-Family accounts', () => {
+    state.primaryAccountId.set(null);
+    state.isAdmin.set(false);
+    state.currentPlan.set('Individual');
+    state.currentPlanId.set(2);
+
+    expect(component['familyTierLabel']()).toBe('Plano Atual: Individual');
+  });
+
+  it('validates link email and create displayName, email, and password fields', () => {
+    component['openAddChildForm']('link');
+    component['existingChildIdentifier'].set('invalido@');
+    component['submitAddChild']();
+    expect(component['errorMessage']()).toContain('e-mail válido para vincular');
+
+    component['switchAddMode']('create');
+    component['childDisplayName'].set('A');
+    component['submitAddChild']();
+    expect(component['errorMessage']()).toContain('mínimo 2 caracteres');
+
+    component['childDisplayName'].set('Ana Clara');
+    component['childEmail'].set('email-invalido');
+    component['submitAddChild']();
+    expect(component['errorMessage']()).toContain('e-mail válido para a conta filha');
+
+    component['childEmail'].set('ana@familia.com');
+    component['childPassword'].set('123');
+    component['submitAddChild']();
+    expect(component['errorMessage']()).toContain('pelo menos 6 caracteres');
+
+    httpMock.expectNone('/api/profile/family/members');
+  });
+
+  it('handles loadFamilyMembers 500, submitAddChild 409, and removeChildAccount editor close & DELETE error', () => {
+    writeAuthToken('parent-jwt');
+    state.currentPlan.set('Família');
+
+    component['loadFamilyMembers']();
+    const listReq = httpMock.expectOne('/api/profile/family/members');
+    listReq.flush({ detail: 'Internal Server Error' }, { status: 500, statusText: 'Server Error' });
+    expect(component['isLoading']()).toBe(false);
+    expect(component['errorMessage']()).toBeTruthy();
+
+    component['openAddChildForm']('create');
+    component['childDisplayName'].set('Lucas');
+    component['childEmail'].set('lucas@familia.com');
+    component['childPassword'].set('Password123!');
+    component['childBirthDate'].set('2012-05-01');
+    component['submitAddChild']();
+
+    const addReq = httpMock.expectOne('/api/profile/family/members');
+    addReq.flush(
+      { error: 'ConflictError', message: 'Conta já vinculada a outro responsável.' },
+      { status: 409, statusText: 'Conflict' },
+    );
+    expect(component['isSubmitting']()).toBe(false);
+    expect(component['errorMessage']()).toBe('Conta já vinculada a outro responsável.');
+
+    const childMember = {
+      userId: 88,
+      email: 'sofia@familia.com',
+      displayName: 'Sofia',
+      age: 14,
+      planId: 3,
+      birthDate: '2012-04-10',
+      primaryAccountId: 1,
+      blockedGenres: ['Rock'],
+      blockedArtists: [],
+      isAdmin: false,
+    };
+    component['familyMembers'].set([childMember]);
+    component['openParentalControls'](childMember);
+    expect(component['editingControlsMemberId']()).toBe(88);
+
+    component['removeChildAccount'](childMember);
+    const delFailReq = httpMock.expectOne('/api/profile/family/members/88');
+    delFailReq.flush({ detail: 'Server error' }, { status: 500, statusText: 'Server Error' });
+    expect(component['removingMemberId']()).toBeNull();
+    expect(component['errorMessage']()).toBeTruthy();
+    expect(component['editingControlsMemberId']()).toBe(88);
+
+    component['removeChildAccount'](childMember);
+    const delOkReq = httpMock.expectOne('/api/profile/family/members/88');
+    delOkReq.flush({ success: true });
+    httpMock.expectOne('/api/profile/family/members').flush([]);
+    expect(component['editingControlsMemberId']()).toBeNull();
+    expect(component['familyMembers']().length).toBe(0);
+  });
+
+  it('toggles parental controls closed on second click, removes blocked draft genre, and saves offline', () => {
+    const childMember = {
+      userId: 99,
+      email: 'bia@familia.com',
+      displayName: 'Bia',
+      age: 13,
+      planId: 3,
+      birthDate: '2013-02-10',
+      primaryAccountId: 1,
+      blockedGenres: ['Metal', 'Pop'],
+      blockedArtists: [],
+      isAdmin: false,
+    };
+    component['familyMembers'].set([childMember]);
+
+    component['openParentalControls'](childMember);
+    expect(component['editingControlsMemberId']()).toBe(99);
+    component['openParentalControls'](childMember);
+    expect(component['editingControlsMemberId']()).toBeNull();
+
+    component['openParentalControls'](childMember);
+    component['toggleDraftGenre']('metal');
+    expect(component['isDraftGenreBlocked']('Metal')).toBe(false);
+
+    component['saveParentalControls'](childMember);
+    httpMock.expectNone('/api/profile/family/members/99/parental-controls');
+    expect(component['familyMembers']()[0]?.blockedGenres).toEqual(['Pop']);
+    expect(component['editingControlsMemberId']()).toBeNull();
+    expect(component['successMessage']()).toContain('Bia');
   });
 });
 

@@ -3,7 +3,7 @@ import { resolve } from 'node:path';
 import { provideHttpClient, withInterceptors } from '@angular/common/http';
 import { provideHttpClientTesting } from '@angular/common/http/testing';
 import { TestBed } from '@angular/core/testing';
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { BACKEND_GENRES, MAX_FAVORITE_GENRES, ModalsComponent } from './modals.component';
 import { authInterceptor } from '../core/auth.interceptor';
 import { clearAuthStorage, writeAuthToken } from '../core/auth-token.storage';
@@ -11,6 +11,10 @@ import { RibbitStateService } from '../core/ribbit-state.service';
 import { ExploreFilterStateService } from '../features/explore/explore-filter-state.service';
 
 describe('ModalsComponent', () => {
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.restoreAllMocks();
+  });
   it('extracts lineup as array of artists, country, description and playlist reference', () => {
     TestBed.configureTestingModule({
       providers: [
@@ -687,6 +691,249 @@ describe('ModalsComponent', () => {
       component['tutorialTopic'].set('family');
       expect(component['ribbySpeech']()).toContain('até 3 Contas Filhas');
       expect(component['ribbySpeech']()).not.toContain('5 Contas Filhas');
+    });
+
+    it('hydrates all 9 search-filters drafts and resets rating when details modal opens', () => {
+      TestBed.configureTestingModule({
+        providers: [
+          provideHttpClient(withInterceptors([authInterceptor])),
+          provideHttpClientTesting(),
+        ],
+      });
+
+      const state = TestBed.inject(RibbitStateService);
+      const exploreFilters = TestBed.inject(ExploreFilterStateService);
+      const component = TestBed.runInInjectionContext(() => new ModalsComponent());
+
+      state.searchFilterGenre.set('Jazz');
+      state.searchFilterArtist.set('Miles Davis');
+      exploreFilters.album.set('Kind of Blue');
+      exploreFilters.country.set('US');
+      exploreFilters.minDuration.set(120);
+      exploreFilters.maxDuration.set(420);
+      state.searchFilterStartDate.set('1959-01-01');
+      state.searchFilterEndDate.set('1965-12-31');
+      state.searchFilterMinRating.set(4);
+
+      state.setModal('search-filters');
+      TestBed.flushEffects();
+
+      expect(component['searchGenreDraft']()).toBe('Jazz');
+      expect(component['searchArtistDraft']()).toBe('Miles Davis');
+      expect(component['searchAlbumDraft']()).toBe('Kind of Blue');
+      expect(component['searchCountryDraft']()).toBe('US');
+      expect(component['searchMinDurationDraft']()).toBe(120);
+      expect(component['searchMaxDurationDraft']()).toBe(420);
+      expect(component['searchStartDateDraft']()).toBe('1959-01-01');
+      expect(component['searchEndDateDraft']()).toBe('1965-12-31');
+      expect(component['searchMinRatingDraft']()).toBe(4);
+
+      component['rateSong'](2);
+      expect(component['rating']()).toBe(2);
+      state.setModal('details');
+      TestBed.flushEffects();
+      expect(component['rating']()).toBe(5);
+    });
+
+    it('updates Ribby mood/speech across onboarding steps 1-3 and resets demo swipe after 850ms', () => {
+      vi.useFakeTimers();
+      TestBed.configureTestingModule({
+        providers: [
+          provideHttpClient(withInterceptors([authInterceptor])),
+          provideHttpClientTesting(),
+        ],
+      });
+
+      const state = TestBed.inject(RibbitStateService);
+      const component = TestBed.runInInjectionContext(() => new ModalsComponent());
+
+      // Step 1 default & topics
+      expect(component['ribbyMood']()).toBe('wave');
+      expect(component['ribbySpeech']()).toContain('Testa aí embaixo');
+
+      // Demo swipe resets to idle after 850ms
+      component['triggerDemoSwipe']('like');
+      expect(component['tutorialDemoAction']()).toBe('like');
+      expect(component['ribbyMood']()).toBe('excited');
+      vi.advanceTimersByTime(850);
+      expect(component['tutorialDemoAction']()).toBe('idle');
+
+      // Step 2: 0 genres vs >= 1 genre
+      component['goToOnboardingStep'](2);
+      expect(component['ribbyMood']()).toBe('talk');
+      expect(component['ribbySpeech']()).toContain('Toque em até 3 bolhas');
+
+      component['toggleWordCloudGenre']('Rock');
+      expect(component['ribbySpeech']()).toContain('1/3 estilo(s)');
+
+      // Step 3: with chosen genres
+      component['goToOnboardingStep'](3);
+      expect(component['ribbyMood']()).toBe('celebrate');
+      expect(component['ribbySpeech']()).toContain(state.userName());
+      expect(component['ribbySpeech']()).toContain('Rock');
+    });
+
+    it('computes playlistViewName/playlistViewSongs and finishes onboarding on backdrop click', () => {
+      TestBed.configureTestingModule({
+        providers: [
+          provideHttpClient(withInterceptors([authInterceptor])),
+          provideHttpClientTesting(),
+        ],
+      });
+
+      const state = TestBed.inject(RibbitStateService);
+      const component = TestBed.runInInjectionContext(() => new ModalsComponent());
+
+      expect(component['isPlaylistViewModal']()).toBe(false);
+      expect(component['playlistViewName']()).toBe('Playlist');
+
+      const customSongs = [
+        {
+          trackId: 101,
+          title: 'Custom Song',
+          artist: 'Artist',
+          genre: 'Indie',
+          time: '3:00',
+          image: '',
+          album: 'Album',
+          year: '2024',
+          match: 90,
+        },
+      ];
+      state.playlists.set([
+        {
+          id: '1',
+          name: 'Foco Total',
+          count: customSongs.length,
+          duration: '30m',
+          songs: customSongs,
+        },
+      ]);
+      state.setModal('playlist-view:Foco Total');
+
+      expect(component['isPlaylistViewModal']()).toBe(true);
+      expect(component['playlistViewName']()).toBe('Foco Total');
+      expect(component['playlistViewSongs']()).toEqual(customSongs);
+
+      // Fallback when playlist name is not found
+      state.setModal('playlist-view:Inexistente');
+      expect(component['playlistViewSongs']()).toEqual(state.songs().slice(0, 4));
+
+      // Backdrop click on onboarding calls finishOnboarding
+      state.setModal('onboarding');
+      const finishSpy = vi.spyOn(
+        component as unknown as { finishOnboarding: () => void },
+        'finishOnboarding',
+      );
+      const overlay = document.createElement('div');
+      component['closeOnBackdrop']({
+        target: overlay,
+        currentTarget: overlay,
+      } as unknown as MouseEvent);
+      expect(finishSpy).toHaveBeenCalledTimes(1);
+      expect(state.activeModal()).toBeNull();
+    });
+
+    it('covers min rating clear, 4th genre cap, unblocking, filter toggle-off, jam livre, review sort/guard/delete, and empty/inverted dates', () => {
+      TestBed.configureTestingModule({
+        providers: [
+          provideHttpClient(withInterceptors([authInterceptor])),
+          provideHttpClientTesting(),
+        ],
+      });
+
+      const state = TestBed.inject(RibbitStateService);
+      const component = TestBed.runInInjectionContext(() => new ModalsComponent());
+
+      // Clearing min rating
+      component['updateSearchMinRating']({ target: { value: '' } } as unknown as Event);
+      expect(component['searchMinRatingDraft']()).toBeNull();
+
+      // 4th favorite genre cap
+      state.setSelectedGenres(['Rock', 'Pop', 'Jazz']);
+      const notifySpy = vi.spyOn(state, 'notify');
+      component['toggleSelectedGenre']('Indie');
+      expect(state.selectedGenres()).toEqual(['Rock', 'Pop', 'Jazz']);
+      expect(notifySpy).toHaveBeenCalledWith('Selecione no máximo 3 gêneros favoritos.');
+
+      // Unblocking a blocked genre
+      state.setBlockedGenres(['Metal']);
+      component['toggleBlockedGenre']('Metal');
+      expect(component['isGenreBlocked']('Metal')).toBe(false);
+
+      // Toggling off an active filter
+      expect(component['isFilterActive']('Gênero')).toBe(true);
+      component['toggleFilter']('Gênero');
+      expect(component['isFilterActive']('Gênero')).toBe(false);
+
+      // Jam creation with 'livre' deck_source sets source_playlist_id to null
+      let capturedJamPayload: unknown = null;
+      state.createJamRoom = (payload) => {
+        capturedJamPayload = payload;
+      };
+      const jamForm = document.createElement('form');
+      jamForm.innerHTML = `
+        <input name="roomName" value="Sala Livre" />
+        <select name="deck_source"><option value="livre" selected>Livre</option></select>
+        <input name="source_playlist_id" value="99" />
+      `;
+      component['createJamFromForm']({
+        preventDefault: () => undefined,
+        target: jamForm,
+      } as unknown as Event);
+      expect(
+        (capturedJamPayload as { source_playlist_id: number | null }).source_playlist_id,
+      ).toBeNull();
+
+      // updateTrackReviewSort with rating_desc
+      const loadReviewsSpy = vi
+        .spyOn(state, 'loadReviewsForTrack')
+        .mockImplementation(() => undefined);
+      component['updateTrackReviewSort']({
+        target: { value: 'rating_desc' },
+      } as unknown as Event);
+      expect(loadReviewsSpy).toHaveBeenCalledWith(expect.anything(), 'rating_desc');
+
+      // Duplicate rateSong guard when hasOwnReview() is true
+      state.userId.set(7);
+      state.activeTrackReviews.set([
+        {
+          id: 10,
+          userId: 7,
+          author: 'Me',
+          initials: 'ME',
+          text: 'Existing',
+          likes: 0,
+          age: 'agora',
+          date: Date.now(),
+        },
+      ]);
+      const dupSpy = vi.spyOn(state, 'notifyDuplicateReviewAttempt');
+      component['rateSong'](1);
+      expect(dupSpy).toHaveBeenCalledTimes(1);
+      expect(component['rating']()).toBe(5);
+
+      // deleteReview
+      const deleteSpy = vi.spyOn(state, 'deleteTrackReview').mockImplementation(() => undefined);
+      component['deleteReview'](10);
+      expect(deleteSpy).toHaveBeenCalledWith(10);
+
+      // Empty and inverted playlist filter dates return undefined years
+      component['toggleFilter']('Data Início / Fim');
+      const emptyDatesForm = document.createElement('form');
+      emptyDatesForm.innerHTML =
+        '<input name="startDate" value="" /><input name="endDate" value="" />';
+      const extract = (
+        component as unknown as {
+          extractPlaylistFilters: (f: HTMLFormElement) => Record<string, unknown>;
+        }
+      ).extractPlaylistFilters.bind(component);
+      expect(extract(emptyDatesForm)['year']).toBeUndefined();
+
+      const invertedDatesForm = document.createElement('form');
+      invertedDatesForm.innerHTML =
+        '<input name="startDate" value="2023-01-01" /><input name="endDate" value="2020-01-01" />';
+      expect(extract(invertedDatesForm)['year']).toBeUndefined();
     });
   });
 });

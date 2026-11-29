@@ -95,6 +95,7 @@ describe('AdminUsersComponent', () => {
     const component = TestBed.runInInjectionContext(() => new AdminUsersComponent());
 
     expect(component['filteredUsers']().length).toBe(3);
+    expect(component['planFilterOptions']()).toEqual(['Free', 'Individual', 'Família']);
 
     component['selectedPlanFilter'].set('Família');
     expect(component['filteredUsers']().length).toBe(1);
@@ -118,6 +119,8 @@ describe('AdminUsersComponent', () => {
     expect(state.administrators().some((admin) => admin.userId === 2)).toBe(true);
 
     component['selectTab']('admins');
+    component['searchQuery'].set('gabriel');
+    expect(component['filteredAdministrators']().length).toBe(1);
     component['searchQuery'].set('');
     expect(component['filteredAdministrators']().length).toBe(2);
 
@@ -206,6 +209,30 @@ describe('AdminUsersComponent', () => {
     expect(component['filteredAccessHistory']().length).toBe(1);
     expect(component['filteredAccessHistory']()[0]?.trackIsDeleted).toBe(true);
 
+    component['searchQuery'].set('removida');
+    expect(component['filteredAccessHistory']().length).toBe(1);
+    component['searchQuery'].set('inexistente');
+    expect(component['filteredAccessHistory']().length).toBe(0);
+    component['searchQuery'].set('');
+
+    const userSelect = document.createElement('select');
+    userSelect.innerHTML =
+      '<option value="all">Todos</option><option value="2">Gabriel</option><option value="invalid">Inválido</option>';
+    userSelect.value = '2';
+    component['updateAccessUserFilter']({ target: userSelect } as unknown as Event);
+    expect(component['accessUserFilter']()).toBe(2);
+    httpMock.expectOne('/api/admin/access-history?limit=100&user_id=2').flush([]);
+
+    userSelect.value = 'invalid';
+    component['updateAccessUserFilter']({ target: userSelect } as unknown as Event);
+    expect(component['accessUserFilter']()).toBeNull();
+    httpMock.expectOne('/api/admin/access-history?limit=100').flush([]);
+
+    userSelect.value = 'all';
+    component['updateAccessUserFilter']({ target: userSelect } as unknown as Event);
+    expect(component['accessUserFilter']()).toBeNull();
+    httpMock.expectOne('/api/admin/access-history?limit=100').flush([]);
+
     component['toggleAccessOnlyDeleted']({
       target: { checked: true },
     } as unknown as Event);
@@ -236,6 +263,19 @@ describe('AdminUsersComponent', () => {
     component['updateNewAdminPassword']({ target: input } as unknown as Event);
     input.value = '25';
     component['updateNewAdminAge']({ target: input } as unknown as Event);
+    input.value = '1995-05-10';
+    component['updateNewAdminBirthDate']({ target: input } as unknown as Event);
+    expect(component['newAdminBirthDate']()).toBe('1995-05-10');
+
+    component['toggleRegisterForm']();
+    expect(component['showRegisterForm']()).toBe(true);
+    component['toggleRegisterForm']();
+    expect(component['showRegisterForm']()).toBe(false);
+    expect(component['newAdminName']()).toBe('');
+    expect(component['newAdminEmail']()).toBe('');
+    expect(component['newAdminPassword']()).toBe('');
+    expect(component['newAdminAge']()).toBe('30');
+    expect(component['newAdminBirthDate']()).toBe('');
 
     expect(component['formatAccessTimestamp']('2026-02-01T10:12:00Z')).toBeTruthy();
     expect(component['isCurrentSessionUser'](999)).toBe(false);

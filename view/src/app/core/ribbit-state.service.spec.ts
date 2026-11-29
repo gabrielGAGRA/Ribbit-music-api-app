@@ -3,12 +3,14 @@ import { HttpTestingController, provideHttpClientTesting } from '@angular/common
 import { TestBed } from '@angular/core/testing';
 import type {
   AuthApiResponse,
+  JamApiDto,
+  JamStateApiDto,
   PlanApiDto,
   PlaylistApiDto,
   SubscriptionPlan,
   TrackApiDto,
 } from '@ribbit/shared-types';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { authInterceptor } from './auth.interceptor';
 import { RibbitStateService } from './ribbit-state.service';
 
@@ -1187,5 +1189,803 @@ describe('RibbitStateService', () => {
     expect(service.favoriteGenres()).toEqual([]);
     expect(service.selectedGenres()).toEqual([]);
     expect(service.toast()).toContain('Server failure');
+  });
+
+  it('handles storage fallbacks, constructor boot hydration, non-OAuth query params, and hydration errors', () => {
+    // 1. Pre-seeded ribbit-genres filtering non-strings + ribbit-theme getItem throwing + non-OAuth query
+    localStorage.setItem('ribbit-genres', JSON.stringify(['Rock', 123, null, 'Jazz']));
+    const originalGetItem = Object.getOwnPropertyDescriptor(Storage.prototype, 'getItem')
+      ?.value as (this: Storage, key: string) => string | null;
+    vi.spyOn(Storage.prototype, 'getItem').mockImplementation(function (
+      this: Storage,
+      key: string,
+    ): string | null {
+      if (key === 'ribbit-theme') {
+        throw new Error('storage blocked');
+      }
+      return originalGetItem.call(this, key);
+    });
+    window.history.replaceState({}, '', '/?foo=bar');
+
+    TestBed.resetTestingModule();
+    TestBed.configureTestingModule({
+      providers: [
+        provideHttpClient(withInterceptors([authInterceptor])),
+        provideHttpClientTesting(),
+      ],
+    });
+    const fallbackBoot = TestBed.inject(RibbitStateService);
+    const fallbackHttp = TestBed.inject(HttpTestingController);
+    expect(fallbackBoot.selectedGenres()).toEqual(['Rock', 'Jazz']);
+    expect(fallbackBoot.preferredTheme()).toBe('dark');
+    expect(fallbackBoot['pendingGoogleOAuthParams']).toBeNull();
+    fallbackBoot.ngOnDestroy();
+    fallbackHttp.verify();
+
+    // 2. Malformed ribbit-genres JSON + pre-seeded ribbit-auth-token boot hydration + hydration errors
+    vi.restoreAllMocks();
+    window.history.replaceState({}, '', '/');
+    localStorage.clear();
+    localStorage.setItem('ribbit-genres', '{not-json');
+    localStorage.setItem('ribbit-auth-token', 'boot-jwt');
+
+    TestBed.resetTestingModule();
+    TestBed.configureTestingModule({
+      providers: [
+        provideHttpClient(withInterceptors([authInterceptor])),
+        provideHttpClientTesting(),
+      ],
+    });
+    const authBoot = TestBed.inject(RibbitStateService);
+    const authHttp = TestBed.inject(HttpTestingController);
+    expect(authBoot.selectedGenres()).toEqual(['Rock', 'Pop', 'Indie']);
+    expect(authBoot.authView()).toBe('app');
+
+    authHttp
+      .expectOne('/api/plans')
+      .flush({ message: 'plans down' }, { status: 500, statusText: 'Err' });
+    authHttp
+      .expectOne('/api/profile/me')
+      .flush(
+        { detail: 'Minor users cannot use the Free plan.' },
+        { status: 403, statusText: 'Forbidden' },
+      );
+    authHttp.expectOne('/api/profile/blocked-genres').flush([]);
+    authHttp.expectOne('/api/profile/favorite-genres').flush([]);
+    authHttp.expectOne('/api/profile/theme').flush('dark');
+    authHttp.expectOne('/api/tracks/search?limit=50').flush([]);
+    authHttp.expectOne('/api/reviews/feed?limit=20&days=1&sort_by=likes').flush([]);
+    authHttp.expectOne('/api/playlists').flush([]);
+    authHttp.expectOne('/api/reviews/recent-interacted?limit=1000').flush([]);
+    authHttp.expectOne('/api/profile/interactions').flush([]);
+    authHttp
+      .expectOne('/api/profile/access-history?limit=100&offset=0')
+      .flush({ message: 'history down' }, { status: 500, statusText: 'Err' });
+    authHttp.expectOne('/api/discovery/next').flush(null);
+
+    expect(authBoot.authView()).toBe('login');
+    expect(localStorage.getItem('ribbit-auth-token')).toBeNull();
+    expect(authBoot.seenTrackIds().size).toBe(0);
+    authBoot.ngOnDestroy();
+    authHttp.verify();
+    TestBed.resetTestingModule();
+  });
+
+  it('ignores malformed or non-object jam_deck localStorage entries', () => {
+    service.completeAuthentication(SAMPLE_AUTH);
+    flushInitialHydration(httpMock);
+
+    const jamDto: JamApiDto = {
+      jam_id: 42,
+      host_user_id: 7,
+      room_code: 'JAM42',
+      room_name: 'Sala 42',
+      is_active: true,
+      skip_votes_threshold: 3,
+      duration_minutes: 30,
+      max_superlikes: 5,
+      superlikes_used: 0,
+      accumulated_duration_seconds: 0,
+      current_track_id: null,
+      deck_source: 'discovery',
+    };
+
+    localStorage.setItem('ribbit:jam_deck:7:42', 'null');
+    service.joinJamRoom('JAM42');
+    httpMock.expectOne('/api/jams/join').flush(jamDto);
+    httpMock.expectOne('/api/jams/42/deck?limit=30').flush({ items: [], next_cursor: null });
+    httpMock.expectOne('/api/jams/42/state').flush({
+      jam: jamDto,
+      queue: [],
+      skip_votes: 0,
+    } satisfies JamStateApiDto);
+    expect(service.jamSeenTrackIds().size).toBe(0);
+
+    localStorage.setItem('ribbit:jam_deck:7:42', '{bad-json');
+    service.joinJamRoom('JAM42');
+    httpMock.expectOne('/api/jams/join').flush(jamDto);
+    httpMock.expectOne('/api/jams/42/deck?limit=30').flush({ items: [], next_cursor: null });
+    httpMock.expectOne('/api/jams/42/state').flush({
+      jam: jamDto,
+      queue: [],
+      skip_votes: 0,
+    } satisfies JamStateApiDto);
+    expect(service.jamSeenTrackIds().size).toBe(0);
+  });
+
+  it('evaluates lastSwiped, hasFamilyAccess, hasReachedSuperlikeGoal, and minor genre edge cases', () => {
+    expect(service.lastSwiped()).toBeNull();
+    expect(service.hasFamilyAccess()).toBe(false);
+    expect(service.hasReachedSuperlikeGoal()).toBe(false);
+
+    service.songs.set([
+      {
+        trackId: 1,
+        title: 'S1',
+        artist: 'A1',
+        genre: 'Indie',
+        time: '3:00',
+        image: '',
+        album: '',
+        year: '2024',
+        match: 90,
+      },
+      {
+        trackId: 2,
+        title: 'S2',
+        artist: 'A2',
+        genre: 'Indie',
+        time: '3:00',
+        image: '',
+        album: '',
+        year: '2024',
+        match: 90,
+      },
+    ]);
+    service.decide('like');
+    expect(service.lastSwiped()?.kind).toBe('like');
+    expect(service.lastSwiped()?.song.title).toBe('S1');
+    service.undo();
+    expect(service.lastSwiped()).toBeNull();
+
+    service.setPlan('Família');
+    expect(service.hasFamilyAccess()).toBe(true);
+    service.setPlan('Free');
+    expect(service.hasFamilyAccess()).toBe(false);
+    service.isAdmin.set(true);
+    expect(service.hasFamilyAccess()).toBe(true);
+
+    service.lovedSongs.set([
+      {
+        title: '1',
+        artist: 'A',
+        genre: 'Pop',
+        time: '3:00',
+        image: '',
+        album: '',
+        year: '2024',
+        match: 80,
+      },
+      {
+        title: '2',
+        artist: 'A',
+        genre: 'Pop',
+        time: '3:00',
+        image: '',
+        album: '',
+        year: '2024',
+        match: 80,
+      },
+      {
+        title: '3',
+        artist: 'A',
+        genre: 'Pop',
+        time: '3:00',
+        image: '',
+        album: '',
+        year: '2024',
+        match: 80,
+      },
+    ]);
+    expect(service.hasReachedSuperlikeGoal()).toBe(true);
+
+    service.userAge.set(15);
+    expect(
+      service.isSongRestrictedForMinor({
+        title: 'Clean',
+        artist: 'A',
+        genre: '---',
+        explicit: false,
+        time: '3:00',
+        image: '',
+        album: '',
+        year: '2024',
+        match: 80,
+      }),
+    ).toBe(false);
+    expect(
+      service.isSongRestrictedForMinor({
+        title: 'Empty',
+        artist: 'A',
+        genre: '',
+        explicit: false,
+        time: '3:00',
+        image: '',
+        album: '',
+        year: '2024',
+        match: 80,
+      }),
+    ).toBe(false);
+  });
+
+  it('manages fake timers for toast, Ribby alert pause/resume, and Jam polling', () => {
+    vi.useFakeTimers();
+    try {
+      service.notify('First');
+      vi.advanceTimersByTime(2000);
+      service.notify('Second');
+      vi.advanceTimersByTime(1300);
+      expect(service.toast()).toBe('Second');
+      vi.advanceTimersByTime(2000);
+      expect(service.toast()).toBe('');
+
+      service.showRibbyAlert({ title: 'Auto', message: 'Dismiss', durationMs: 1000 });
+      expect(service.ribbyAlert()?.title).toBe('Auto');
+      vi.advanceTimersByTime(1000);
+      expect(service.ribbyAlert()).toBeNull();
+
+      service.showRibbyAlert({ title: 'Hover', message: 'Pause', durationMs: 1000 });
+      service.pauseRibbyAlert();
+      vi.advanceTimersByTime(5000);
+      expect(service.ribbyAlert()?.title).toBe('Hover');
+      service.resumeRibbyAlert();
+      vi.advanceTimersByTime(3499);
+      expect(service.ribbyAlert()?.title).toBe('Hover');
+      vi.advanceTimersByTime(1);
+      expect(service.ribbyAlert()).toBeNull();
+
+      // Jam polling fires every 4000ms only when activePage === 'jams'
+      service.completeAuthentication(SAMPLE_AUTH);
+      flushInitialHydration(httpMock);
+      const jamDto: JamApiDto = {
+        jam_id: 99,
+        host_user_id: 7,
+        room_code: 'POLL99',
+        room_name: 'Poll Room',
+        is_active: true,
+        skip_votes_threshold: 3,
+        duration_minutes: 30,
+        max_superlikes: 5,
+        superlikes_used: 0,
+        accumulated_duration_seconds: 0,
+        current_track_id: null,
+        deck_source: 'discovery',
+      };
+      service.joinJamRoom('POLL99');
+      httpMock.expectOne('/api/jams/join').flush(jamDto);
+      httpMock.expectOne('/api/jams/99/deck?limit=30').flush({ items: [], next_cursor: null });
+      httpMock.expectOne('/api/jams/99/state').flush({ jam: jamDto, queue: [], skip_votes: 0 });
+
+      service.setPage('discover');
+      vi.advanceTimersByTime(4000);
+      httpMock.expectOne('/api/discovery/next').flush(null);
+      httpMock.expectNone('/api/jams/99/state');
+
+      service.setPage('jams');
+      vi.advanceTimersByTime(4000);
+      httpMock.expectOne('/api/jams/99/state').flush({ jam: jamDto, queue: [], skip_votes: 0 });
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('exercises discovery prefetch queue, swipe error, authenticated/unauthenticated undo, blocked genre skip, and interacted collections', () => {
+    vi.useFakeTimers();
+    try {
+      service.completeAuthentication(SAMPLE_AUTH);
+      flushInitialHydration(httpMock);
+
+      const track102: TrackApiDto = { ...SAMPLE_TRACK, track_id: 102, title: 'Track 102' };
+      const track103: TrackApiDto = { ...SAMPLE_TRACK, track_id: 103, title: 'Track 103' };
+      const track104: TrackApiDto = { ...SAMPLE_TRACK, track_id: 104, title: 'Track 104' };
+
+      // Trigger prefetch queue via decide('like', true) -> loadNextDiscoveryTrack sets setTimeout(..., 0)
+      service.decide('like', true);
+      httpMock
+        .expectOne('/api/discovery/interact')
+        .flush({ interaction_id: 2, user_id: 7, track_id: 101, action: 'like', created_at: '' });
+      httpMock.expectOne('/api/discovery/next').flush(track102);
+      httpMock.expectOne('/api/reviews/recent-interacted?limit=1000').flush([
+        {
+          interaction: {
+            interaction_id: 2,
+            user_id: 7,
+            track_id: 101,
+            action: 'like',
+            created_at: '',
+          },
+          track: SAMPLE_TRACK,
+        },
+        {
+          interaction: {
+            interaction_id: 3,
+            user_id: 7,
+            track_id: 102,
+            action: 'dislike',
+            created_at: '',
+          },
+          track: track102,
+        },
+      ]);
+      httpMock.expectOne('/api/profile/interactions').flush([]);
+      httpMock.expectOne('/api/profile/access-history?limit=100&offset=0').flush({
+        items: [],
+        seen_track_ids: [101],
+      });
+      expect(service.likedSongs().map((s) => s.trackId)).toEqual([101]);
+      expect(service.rejectedSongs().map((s) => s.trackId)).toEqual([102]);
+
+      // Flush setTimeout(0) to refillDiscoveryQueue: duplicate current (102), then 103, then 104, then error resetting inFlight
+      vi.runOnlyPendingTimers();
+      httpMock.expectOne('/api/discovery/next').flush(track102); // skipped as currentId
+      vi.runOnlyPendingTimers();
+      httpMock.expectOne('/api/discovery/next').flush(track103);
+      vi.runOnlyPendingTimers();
+      httpMock.expectOne('/api/discovery/next').flush(track103); // deduplicated
+      vi.runOnlyPendingTimers();
+      httpMock.expectOne('/api/discovery/next').flush(track104);
+      vi.runOnlyPendingTimers();
+      httpMock
+        .expectOne('/api/discovery/next')
+        .flush({ message: 'prefetch err' }, { status: 500, statusText: 'Err' });
+
+      // Consume queued 103 via loadNextDiscoveryTrack(false, true)
+      service.loadNextDiscoveryTrack(false, true);
+      expect(service.discoverySong()?.trackId).toBe(103);
+
+      // Consume queued 104 via decide('like', true) and simulate POST /api/discovery/interact error
+      service.decide('like', true);
+      expect(service.discoverySong()?.trackId).toBe(104);
+      httpMock
+        .expectOne('/api/discovery/interact')
+        .flush({ message: 'Interact failed' }, { status: 500, statusText: 'Err' });
+      expect(service.isLoadingDiscovery()).toBe(false);
+      expect(service.toast()).toContain('Interact failed');
+
+      // Authenticated undo without track in response (uses popped song), 404, and 500
+      service.undo();
+      httpMock.expectOne('/api/discovery/undo').flush({ track_id: 103, track: null });
+      httpMock.expectOne('/api/reviews/recent-interacted?limit=1000').flush([]);
+      httpMock.expectOne('/api/profile/interactions').flush([]);
+      expect(service.discoverySong()?.trackId).toBe(103);
+
+      service.undo();
+      httpMock
+        .expectOne('/api/discovery/undo')
+        .flush({ message: 'No swipe' }, { status: 404, statusText: 'Not Found' });
+      expect(service.toast()).toBe('Você ainda não fez nenhum swipe.');
+
+      service.undo();
+      httpMock
+        .expectOne('/api/discovery/undo')
+        .flush({ message: 'Undo 500' }, { status: 500, statusText: 'Err' });
+      expect(service.toast()).toContain('Undo 500');
+    } finally {
+      vi.useRealTimers();
+    }
+
+    // Unauthenticated undo (empty, like, reject) and advanceLocalFallbackIndex skipping blockedGenres
+    service.logout();
+    service.undo();
+    expect(service.toast()).toBe('Você ainda não fez nenhum swipe.');
+
+    service.discoverySong.set(null);
+    service.blockedGenres.set(['Metal']);
+    service.songs.set([
+      {
+        title: 'One',
+        artist: 'A',
+        genre: 'Rock',
+        time: '3:00',
+        image: '',
+        album: '',
+        year: '2024',
+        match: 80,
+      },
+      {
+        title: 'Blocked',
+        artist: 'B',
+        genre: 'Metal',
+        time: '3:00',
+        image: '',
+        album: '',
+        year: '2024',
+        match: 80,
+      },
+      {
+        title: 'Three',
+        artist: 'C',
+        genre: 'Pop',
+        time: '3:00',
+        image: '',
+        album: '',
+        year: '2024',
+        match: 80,
+      },
+    ]);
+    service.currentIndex.set(0);
+    service.decide('like');
+    expect(service.currentIndex()).toBe(2); // skipped index 1 ('Metal')
+    service.undo();
+    expect(service.currentIndex()).toBe(0);
+    expect(service.likedSongs().length).toBe(0);
+
+    service.decide('reject');
+    expect(service.rejectedSongs().length).toBe(1);
+    service.undo();
+    expect(service.rejectedSongs().length).toBe(0);
+  });
+
+  it('handles track-unavailable, community return match, theme/plan/spotify/collection/review/account/feed errors', () => {
+    service.completeAuthentication(SAMPLE_AUTH);
+    flushInitialHydration(httpMock);
+
+    // openTrackDetailsModal deleted track
+    service.openTrackDetailsModal({
+      trackId: 500,
+      title: 'Deleted',
+      artist: 'A',
+      genre: 'Pop',
+      time: '3:00',
+      image: '',
+      album: '',
+      year: '2024',
+      match: 80,
+      isDeleted: true,
+    });
+    expect(service.activeModal()).toBe('track-unavailable');
+
+    // consumeCommunityReturnSong title+artist match without trackId
+    const communitySong = {
+      title: 'Same Title',
+      artist: 'Same Artist',
+      genre: 'Pop',
+      time: '3:00',
+      image: '',
+      album: '',
+      year: '2024',
+      match: 80,
+    };
+    service.openTrackForCommunitySwipe(communitySong);
+    expect(service.consumeCommunityReturnSong({ ...communitySong })).toEqual(communitySong);
+
+    // setTheme('light', true) -> PUT /api/profile/theme
+    service.setTheme('light', true);
+    const themeReq = httpMock.expectOne('/api/profile/theme');
+    expect(themeReq.request.method).toBe('PUT');
+    themeReq.flush({ ...SAMPLE_AUTH.user, preferred_theme: 'light' });
+
+    // initiatePlanSelection(freePlan) -> DELETE /api/profile/plan
+    service.setPlan('Individual');
+    service.initiatePlanSelection({
+      planId: 1,
+      name: 'Free',
+      displayName: 'Ribbit Free',
+      price: 'R$ 0,00',
+      maxProfiles: 1,
+      copy: '',
+      features: [],
+    });
+    const delPlanReq = httpMock.expectOne('/api/profile/plan');
+    expect(delPlanReq.request.method).toBe('DELETE');
+    delPlanReq.flush({ ...SAMPLE_AUTH.user, plan_id: 1 });
+
+    // confirmMockPlanCheckout error
+    service.pendingCheckoutPlan.set({
+      planId: 2,
+      name: 'Individual',
+      displayName: 'Ribbit Individual',
+      price: 'R$ 14,90',
+      maxProfiles: 1,
+      copy: '',
+      features: [],
+    });
+    service.confirmMockPlanCheckout('pix');
+    httpMock
+      .expectOne('/api/profile/plan')
+      .flush({ message: 'Checkout err' }, { status: 400, statusText: 'Bad Request' });
+    expect(service.toast()).toContain('Checkout err');
+
+    // toggleSpotifyLink error
+    service.toggleSpotifyLink();
+    httpMock
+      .expectOne('/api/profile/link-spotify')
+      .flush({ message: 'Spotify link err' }, { status: 500, statusText: 'Err' });
+    expect(service.toast()).toContain('Spotify link err');
+
+    // reviseCollectionItem 403, minor restriction, 500
+    const colSong = {
+      trackId: 101,
+      title: 'Luzes da Avenida',
+      artist: 'Terno Rei',
+      genre: 'Indie',
+      time: '3:35',
+      image: '',
+      album: 'Gêmeos',
+      year: '2022',
+      match: 92,
+    };
+    service.reviseCollectionItem(colSong, 'reject');
+    httpMock
+      .expectOne('/api/profile/interaction')
+      .flush({ detail: 'Premium subscription required' }, { status: 403, statusText: 'Forbidden' });
+    expect(service.activeModal()).toBe('upgrade');
+
+    service.reviseCollectionItem(colSong, 'like');
+    httpMock
+      .expectOne('/api/profile/interaction')
+      .flush(
+        { detail: 'Track is restricted for minor users.' },
+        { status: 400, statusText: 'Bad Request' },
+      );
+    expect(service.ribbyAlert()?.tone).toBe('restriction');
+
+    service.reviseCollectionItem(colSong, 'like');
+    httpMock
+      .expectOne('/api/profile/interaction')
+      .flush({ message: 'Revise 500' }, { status: 500, statusText: 'Err' });
+    expect(service.toast()).toContain('Revise 500');
+
+    // publishTrackReview minor restriction
+    service.selectedDetailsSong.set(colSong);
+    service.activeTrackReviews.set([]);
+    service.publishTrackReview(5, 'Review');
+    httpMock
+      .expectOne('/api/reviews')
+      .flush(
+        { detail: 'Track is restricted for minor users.' },
+        { status: 400, statusText: 'Bad Request' },
+      );
+    expect(service.ribbyAlert()?.tone).toBe('restriction');
+
+    // setBlockedGenres non-403 error
+    service.blockedGenres.set(['Jazz']);
+    service.setBlockedGenres(['Rock']);
+    httpMock
+      .expectOne('/api/profile/blocked-genres')
+      .flush({ message: 'Block 500' }, { status: 500, statusText: 'Err' });
+    expect(service.blockedGenres()).toEqual(['Jazz']);
+    expect(service.toast()).toContain('Block 500');
+
+    // loadCommunityFeed error
+    service.loadCommunityFeed('recent');
+    httpMock
+      .expectOne('/api/reviews/feed?limit=20&days=1&sort_by=recent')
+      .flush({ message: 'Feed down' }, { status: 500, statusText: 'Err' });
+
+    // deleteAccount error
+    service.deleteAccount();
+    httpMock
+      .expectOne('/api/profile/account')
+      .flush({ message: 'Delete account err' }, { status: 500, statusText: 'Err' });
+    expect(service.toast()).toContain('Delete account err');
+  });
+
+  it('covers playlists seed failures/cap/offline/delete and Jam 403/superlike/epoch/deck/sync flows', () => {
+    service.completeAuthentication(SAMPLE_AUTH);
+    flushInitialHydration(httpMock);
+
+    // createPlaylist with initial songs (one failing /tracks, one missing trackId)
+    const playlistDto: PlaylistApiDto = {
+      playlist_id: 55,
+      user_id: 7,
+      name: 'Mix',
+      description: '',
+      is_exported: false,
+      total_duration_seconds: 0,
+      tracks: [],
+    };
+    service.createPlaylist('Mix', null, {}, [
+      {
+        trackId: 101,
+        title: 'Luzes',
+        artist: 'Terno Rei',
+        genre: 'Indie',
+        time: '3:35',
+        image: '',
+        album: '',
+        year: '2022',
+        match: 90,
+      },
+      {
+        title: 'No ID',
+        artist: 'Anon',
+        genre: 'Pop',
+        time: '3:00',
+        image: '',
+        album: '',
+        year: '2022',
+        match: 80,
+      },
+    ]);
+    httpMock.expectOne('/api/playlists/deck').flush(playlistDto);
+    httpMock
+      .expectOne('/api/playlists/55/swipe-add')
+      .flush({ message: 'Add seed fail' }, { status: 500, statusText: 'Err' });
+    httpMock.expectOne('/api/playlists/55').flush(playlistDto);
+
+    // deletePlaylist('Mix') clearing selection
+    service.selectedPlaylistName.set('Mix');
+    service.deletePlaylist('Mix');
+    httpMock.expectOne('/api/playlists/55').flush({});
+    expect(service.selectedPlaylistName()).toBeNull();
+
+    // addSongToPlaylist duration cap
+    service.playlists.set([
+      {
+        id: '56',
+        playlistId: 56,
+        name: 'Full Mix',
+        count: 0,
+        duration: '0 min',
+        description: '',
+        maxDurationSeconds: 3600,
+        totalDurationSeconds: 3600,
+        songs: [],
+      },
+    ]);
+    service.addSongToPlaylist(0, {
+      trackId: 101,
+      title: 'Too Long',
+      artist: 'A',
+      genre: 'Pop',
+      time: '3:00',
+      image: '',
+      album: '',
+      year: '2024',
+      match: 80,
+    });
+    expect(service.toast()).toContain('limite de duração');
+
+    // createJamRoom / joinJamRoom 403 branches
+    service.spotifyId.set(null);
+    service.createJamRoom({ room_name: 'Sala', duration_minutes: 30, skip_votes_threshold: 2 });
+    httpMock.expectOne('/api/jams').flush(
+      {
+        message: 'Connect Spotify',
+        details: { rule_name: 'spotify_connection_required' },
+      },
+      { status: 403, statusText: 'Forbidden' },
+    );
+    expect(service.activeModal()).toBe('spotify-connect');
+
+    service.spotifyId.set('sp-1');
+    service.joinJamRoom('CODE1');
+    httpMock.expectOne('/api/jams/join').flush(
+      {
+        message: 'Need Spotify Premium',
+        details: { rule_name: 'spotify_premium_required' },
+      },
+      { status: 403, statusText: 'Forbidden' },
+    );
+    expect(service.ribbyAlert()?.title).toBe('Spotify Premium necessário');
+
+    service.createJamRoom({ room_name: 'Sala', duration_minutes: 30, skip_votes_threshold: 2 });
+    httpMock
+      .expectOne('/api/jams')
+      .flush({ message: 'Generic forbidden' }, { status: 403, statusText: 'Forbidden' });
+    expect(service.activeModal()).toBe('upgrade');
+    expect(service.upgradePromptReason()).toContain('Generic forbidden');
+
+    // Join active Jam and test superlike limit, advanceJam duration accounting, deck cursor fallback, loadJamDeck guards, and syncJamState
+    const jamDto: JamApiDto = {
+      jam_id: 77,
+      host_user_id: 7,
+      room_code: 'JAM77',
+      room_name: 'Sala 77',
+      is_active: true,
+      skip_votes_threshold: 3,
+      duration_minutes: 30,
+      max_superlikes: 5,
+      superlikes_used: 0,
+      accumulated_duration_seconds: 60,
+      current_track_id: 101,
+      deck_source: 'discovery',
+    };
+    service.joinJamRoom('JAM77');
+    httpMock.expectOne('/api/jams/join').flush(jamDto);
+    // loadJamDeck recursive cursor: first page empty after filter (or empty items) with next_cursor: 10
+    httpMock.expectOne('/api/jams/77/deck?limit=30').flush({ items: [], next_cursor: 10 });
+    httpMock.expectOne('/api/jams/77/state').flush({
+      jam: jamDto,
+      queue: [],
+      skip_votes: 0,
+    } satisfies JamStateApiDto);
+    httpMock
+      .expectOne('/api/jams/77/deck?limit=30&cursor_id=10')
+      .flush({ items: [SAMPLE_TRACK], next_cursor: 20 });
+
+    // Concurrent guard on loadJamDeck(77, 20, true) when jamDeckLoading is true
+    service.jamDeckLoading.set(true);
+    service.loadJamDeck(77, 20, true);
+    httpMock.expectNone('/api/jams/77/deck?limit=30&cursor_id=20');
+    service.jamDeckLoading.set(false);
+
+    // tryConsumeJamSuperlike at limit
+    service.jamState.update((s) => ({ ...s, superlikesCount: 5, superlikesLimit: 5 }));
+    expect(service.tryConsumeJamSuperlike()).toBe(false);
+    expect(service.toast()).toContain('Limite de superlikes');
+
+    // advanceJam duration accounting
+    service.advanceJam();
+    httpMock.expectOne('/api/jams/77/advance').flush({});
+    httpMock.expectOne('/api/jams/77/state').flush({
+      jam: jamDto,
+      queue: [],
+      skip_votes: 0,
+    } satisfies JamStateApiDto);
+    // 60s + 215s (SAMPLE_TRACK) = 275s -> Math.round(275/60) = 5 minutes
+    expect(service.jamState().accumulatedMinutes).toBe(5);
+
+    // advanceJamDeckCursor fallback key (song without trackId)
+    service.advanceJamDeckCursor({
+      title: 'Fallback Song',
+      artist: 'A',
+      genre: 'Pop',
+      time: '2:00',
+      image: '',
+      album: '',
+      year: '2024',
+      match: 80,
+    });
+    expect(service.jamSeenFallbackKeys().has('Fallback Song')).toBe(true);
+
+    // voteJamTrack stale epoch (leave jam before vote response returns)
+    service.voteJamTrack(
+      {
+        trackId: 101,
+        title: 'Luzes da Avenida',
+        artist: 'Terno Rei',
+        genre: 'Indie',
+        time: '3:35',
+        image: '',
+        album: '',
+        year: '2022',
+        match: 92,
+      },
+      'like',
+    );
+    const voteReq = httpMock.expectOne('/api/jams/77/deck-vote');
+    service.jamState.set({ ...service.jamState(), jamId: 88 });
+    voteReq.flush({});
+    httpMock.expectNone('/api/jams/77/state');
+
+    // syncJamState with is_active: false stops polling
+    service.jamState.update((s) => ({ ...s, jamId: 77 }));
+    service['syncJamState'](77);
+    httpMock.expectOne('/api/jams/77/state').flush({
+      jam: { ...jamDto, is_active: false },
+      queue: [],
+      skip_votes: 0,
+    } satisfies JamStateApiDto);
+    expect(service.jamState().active).toBe(false);
+
+    // Offline addSongToPlaylist
+    service.logout();
+    service.playlists.set([
+      { id: '1', name: 'Offline Mix', count: 0, duration: '0 min', description: '', songs: [] },
+    ]);
+    service.addSongToPlaylist(0, {
+      title: 'Offline Song',
+      artist: 'A',
+      genre: 'Pop',
+      time: '3:00',
+      image: '',
+      album: '',
+      year: '2024',
+      match: 80,
+    });
+    expect(service.playlists()[0]?.songs?.length).toBe(1);
+    expect(service.toast()).toContain('adicionada a Offline Mix');
   });
 });

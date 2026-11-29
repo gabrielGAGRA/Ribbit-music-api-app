@@ -311,6 +311,84 @@ describe('SettingsComponent', () => {
     component['logout']();
     expect(state.authView()).toBe('login');
   });
+
+  it('surfaces translated error on connectSpotify() 500 and catches malformed authorization_url', () => {
+    writeAuthToken('jwt-token');
+
+    component['connectSpotify']();
+    httpMock
+      .expectOne('/api/spotify/authorize')
+      .flush({ detail: 'Internal Server Error' }, { status: 500, statusText: 'Server Error' });
+
+    expect(component['isLinkingSpotify']()).toBe(false);
+    expect(component['spotifyFeedback']()?.type).toBe('error');
+    expect(component['spotifyFeedback']()?.message).toBeTruthy();
+    expect(state.toast()).toBeTruthy();
+
+    component['connectSpotify']();
+    httpMock.expectOne('/api/spotify/authorize').flush({
+      authorization_url: 'not a valid url',
+    });
+
+    expect(component['isLinkingSpotify']()).toBe(false);
+    expect(component['spotifyFeedback']()).toEqual({
+      type: 'error',
+      message: 'URL de autorização do Spotify inválida.',
+    });
+  });
+
+  it('updates isSpotifyLinked() to false when disconnectSpotify() succeeds with 200', () => {
+    writeAuthToken('jwt-token');
+    state.spotifyId.set('spotify_user_123');
+    state.spotifyPremium.set(true);
+    expect(component['isSpotifyLinked']()).toBe(true);
+
+    component['disconnectSpotify']();
+    const delReq = httpMock.expectOne(
+      (r) => r.url === '/api/spotify/connection' && r.method === 'DELETE',
+    );
+    delReq.flush({
+      user_id: 9,
+      email: 'joao@ribbit.app',
+      display_name: 'João Lucas',
+      spotify_id: null,
+      spotify_premium: false,
+      plan_id: 1,
+      blocked_genres: [],
+      is_admin: false,
+    });
+
+    expect(component['isLinkingSpotify']()).toBe(false);
+    expect(component['isSpotifyLinked']()).toBe(false);
+    expect(component['spotifyFeedback']()?.type).toBe('success');
+    expect(state.toast()).toContain('desvinculada');
+  });
+
+  it('surfaces translated Portuguese error when updatePassword() fails with 400 or 401', () => {
+    writeAuthToken('jwt-token');
+    component['currentPassword'].set('wrongpass');
+    component['newPassword'].set('newsecret123');
+
+    component['updatePassword']();
+    const req400 = httpMock.expectOne('/api/profile/me');
+    req400.flush(
+      { detail: 'Current password is required and must match.' },
+      { status: 400, statusText: 'Bad Request' },
+    );
+
+    expect(component['isChangingPassword']()).toBe(false);
+    expect(component['passwordError']()).toBe('A senha atual é obrigatória e deve estar correta.');
+
+    component['updatePassword']();
+    const req401 = httpMock.expectOne('/api/profile/me');
+    req401.flush(
+      { error: 'AuthenticationRequiredError', message: 'Invalid credentials.' },
+      { status: 401, statusText: 'Unauthorized' },
+    );
+
+    expect(component['isChangingPassword']()).toBe(false);
+    expect(component['passwordError']()).toBe('E-mail ou senha inválidos.');
+  });
 });
 
 describe('SettingsComponent DOM', () => {
@@ -517,5 +595,19 @@ describe('SettingsComponent DOM', () => {
     state.isAdmin.set(true);
     harness.detectChanges();
     expect(root.textContent).toContain('Painel Administrativo');
+
+    const mounted = harness.routeDebugElement?.componentInstance as SettingsComponent;
+    const router = (
+      mounted as unknown as { router: { navigate: (cmd: string[]) => Promise<boolean> } }
+    ).router;
+    const navSpy = vi.spyOn(router, 'navigate').mockResolvedValue(true);
+
+    const adminBtn = Array.from(root.querySelectorAll('button')).find((btn) =>
+      btn.textContent?.includes('Painel Administrativo'),
+    );
+    expect(adminBtn).toBeDefined();
+    adminBtn?.click();
+
+    expect(navSpy).toHaveBeenCalledWith(['/admin']);
   });
 });

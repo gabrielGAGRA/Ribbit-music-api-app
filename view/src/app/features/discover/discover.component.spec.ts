@@ -1,14 +1,16 @@
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { provideHttpClient, withInterceptors } from '@angular/common/http';
-import { provideHttpClientTesting } from '@angular/common/http/testing';
+import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
 import { NO_ERRORS_SCHEMA } from '@angular/core';
 import { TestBed } from '@angular/core/testing';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { Song } from '@ribbit/shared-types';
+import type { Playlist, Song } from '@ribbit/shared-types';
 import { DiscoverComponent } from './discover.component';
 import { AudioPlayerService } from '../../core/audio-player.service';
 import { authInterceptor } from '../../core/auth.interceptor';
+import { writeAuthToken } from '../../core/auth-token.storage';
+import { PlaylistService } from '../../core/playlist.service';
 import { RibbitStateService } from '../../core/ribbit-state.service';
 
 const TEST_SONG: Song = {
@@ -27,6 +29,7 @@ describe('DiscoverComponent', () => {
   let component: DiscoverComponent;
   let state: RibbitStateService;
   let player: AudioPlayerService;
+  let httpMock: HttpTestingController;
 
   beforeEach(() => {
     vi.useFakeTimers();
@@ -40,6 +43,7 @@ describe('DiscoverComponent', () => {
     state = TestBed.inject(RibbitStateService);
     state.songs.set([TEST_SONG]);
     player = TestBed.inject(AudioPlayerService);
+    httpMock = TestBed.inject(HttpTestingController);
     component = TestBed.runInInjectionContext(() => new DiscoverComponent());
   });
 
@@ -179,6 +183,176 @@ describe('DiscoverComponent', () => {
 
     expect(state.activePage()).toBe('discover');
     expect(state.activeModal()).toBeNull();
+  });
+
+  it('loads cover blob for relative playlist cover URLs and returns cached URL', () => {
+    const playlistService = TestBed.inject(PlaylistService);
+    const loadBlobSpy = vi
+      .spyOn(playlistService, 'loadCoverBlob')
+      .mockImplementation(() => undefined);
+    const playlist: Playlist = {
+      id: '10',
+      playlistId: 10,
+      name: 'Relativa',
+      count: 0,
+      duration: '0 min',
+      coverImageUrl: '/api/playlists/10/image',
+      songs: [],
+    };
+
+    expect(component['getPlaylistCover'](playlist)).toBe('/api/playlists/10/image');
+    expect(loadBlobSpy).toHaveBeenCalledWith(10);
+
+    playlistService.setCoverBlobUrl(10, 'blob:cover-10');
+    expect(component['getPlaylistCover'](playlist)).toBe('blob:cover-10');
+  });
+
+  it('calls player.loadTrack when togglePlay starts a song with a new previewUrl', () => {
+    const loadTrackSpy = vi.spyOn(player, 'loadTrack');
+    state.songs.set([
+      {
+        ...TEST_SONG,
+        previewUrl: 'https://example.com/new-preview.mp3',
+      },
+    ]);
+
+    component['togglePlay']();
+    expect(loadTrackSpy).toHaveBeenCalledWith('https://example.com/new-preview.mp3');
+    expect(player.isPlaying()).toBe(true);
+  });
+
+  it('posts liked track to selected targetPlaylist and refreshes playlists', () => {
+    writeAuthToken('jwt-token');
+    const refreshSpy = vi.spyOn(state, 'refreshPlaylists').mockImplementation(() => undefined);
+
+    state.playlists.set([
+      {
+        id: '10',
+        playlistId: 10,
+        name: 'Treino',
+        count: 0,
+        duration: '0 min',
+        songs: [],
+      },
+    ]);
+    component['selectTargetPlaylist'](10);
+    component['submitDecision']('like');
+    vi.advanceTimersByTime(300);
+
+    const addReq = httpMock.expectOne('/api/playlists/10/swipe-add');
+    expect(addReq.request.method).toBe('POST');
+    addReq.flush({ success: true });
+
+    expect(refreshSpy).toHaveBeenCalled();
+    expect(state.toast()).toContain('Bloom');
+    expect(state.toast()).toContain('Treino');
+  });
+
+  it('delegates undoLastDecision to state.undo()', () => {
+    const undoSpy = vi.spyOn(state, 'undo').mockImplementation(() => undefined);
+    component['undoLastDecision']();
+    expect(undoSpy).toHaveBeenCalledTimes(1);
+  });
+
+  it('covers 493b988 swipe regressions: drag thresholds, pointer capture, isPrimary, synthetic (0,0) pointerup, and preventNativeDrag', () => {
+    component['drag'].set({ x: 50, y: 80 });
+    expect(component['activeDragAction']()).toBeNull();
+
+    component['drag'].set({ x: 0, y: -40 });
+    expect(component['activeDragAction']()).toBe('love');
+    component['drag'].set({ x: 0, y: 0 });
+
+    const preventSpy = vi.fn();
+    component['preventNativeDrag']({ preventDefault: preventSpy } as unknown as Event);
+    expect(preventSpy).toHaveBeenCalledTimes(1);
+
+    const captureCard = document.createElement('div');
+    const setCaptureSpy = vi.fn();
+    Object.defineProperty(captureCard, 'setPointerCapture', {
+      value: setCaptureSpy,
+      configurable: true,
+    });
+
+    // isPrimary: false is ignored on startCardDrag
+    component['startCardDrag']({
+      isPrimary: false,
+      clientX: 100,
+      clientY: 200,
+      pointerId: 2,
+      target: captureCard,
+      currentTarget: captureCard,
+    } as unknown as PointerEvent);
+    expect(component['isDragging']()).toBe(false);
+    expect(setCaptureSpy).not.toHaveBeenCalled();
+
+    // Primary pointerdown calls setPointerCapture
+    component['startCardDrag']({
+      isPrimary: true,
+      clientX: 100,
+      clientY: 200,
+      pointerId: 1,
+      cancelable: true,
+      preventDefault: vi.fn(),
+      target: captureCard,
+      currentTarget: captureCard,
+    } as unknown as PointerEvent);
+    expect(setCaptureSpy).toHaveBeenCalledWith(1);
+    expect(component['isDragging']()).toBe(true);
+
+    // isPrimary: false is ignored on moveCardDrag and finishCardDrag
+    component['moveCardDrag']({
+      isPrimary: false,
+      clientX: 300,
+      clientY: 200,
+    } as unknown as PointerEvent);
+    expect(component['cardTransform']()).toBe('');
+
+    component['moveCardDrag']({
+      isPrimary: true,
+      clientX: 100,
+      clientY: 140,
+    } as unknown as PointerEvent);
+    expect(component['activeDragAction']()).toBe('love');
+
+    component['finishCardDrag']({
+      isPrimary: false,
+      clientX: 0,
+      clientY: 0,
+    } as unknown as PointerEvent);
+    expect(component['isDragging']()).toBe(true);
+
+    // Synthetic (0,0) pointerup preserves upward 'love' drag
+    component['finishCardDrag']({
+      isPrimary: true,
+      clientX: 0,
+      clientY: 0,
+      isTrusted: false,
+      pointerId: 1,
+    } as unknown as PointerEvent);
+    expect(component['isDragging']()).toBe(false);
+    expect(component['animation']()).toBe('love');
+
+    vi.advanceTimersByTime(300);
+
+    // setPointerCapture throw is swallowed
+    const throwingCard = document.createElement('div');
+    Object.defineProperty(throwingCard, 'setPointerCapture', {
+      value: () => {
+        throw new Error('Pointer capture rejected');
+      },
+      configurable: true,
+    });
+    component['startCardDrag']({
+      isPrimary: true,
+      clientX: 50,
+      clientY: 50,
+      pointerId: 3,
+      cancelable: false,
+      target: throwingCard,
+      currentTarget: throwingCard,
+    } as unknown as PointerEvent);
+    expect(component['isDragging']()).toBe(true);
+    component['cancelCardDrag']();
   });
 });
 
