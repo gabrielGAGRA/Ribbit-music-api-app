@@ -30,13 +30,25 @@ class GetRecentlyInteractedTracksUseCase:
         track_ids = [interaction.track_id for interaction in interactions]
         tracks_by_id = self.track_repo.find_by_ids(track_ids)
         results: list[UserTrackInteractionResult] = []
+        seen_track_ids: set[int] = set()
+        seen_signatures: set[tuple[str, str]] = set()
         for interaction in interactions:
+            if interaction.track_id in seen_track_ids:
+                continue
             track = tracks_by_id.get(interaction.track_id)
             if (
                 track is not None
                 and not track.is_deleted
                 and not user.is_track_restricted_for_minor(track)
             ):
+                signature = (
+                    track.title.strip().lower(),
+                    track.artist.strip().lower(),
+                )
+                if signature in seen_signatures:
+                    continue
+                seen_track_ids.add(interaction.track_id)
+                seen_signatures.add(signature)
                 results.append(
                     UserTrackInteractionResult(
                         interaction=interaction,

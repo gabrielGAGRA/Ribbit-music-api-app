@@ -633,12 +633,10 @@ describe('RibbitStateService', () => {
 
     service.rejectedSongs.set([song]);
     service.reviseCollectionItem(song, 'reject');
-    httpMock.expectOne('/api/profile/interaction').flush({
-      interaction_id: 1,
-      user_id: 7,
-      track_id: 101,
-      action: 'like',
-    });
+    const deleteReq = httpMock.expectOne('/api/profile/interaction/101');
+    expect(deleteReq.request.method).toBe('DELETE');
+    deleteReq.flush({ success: true });
+    expect(service.likedSongs().some((s) => s.trackId === 101)).toBe(false);
     httpMock
       .match(() => true)
       .forEach((r) => {

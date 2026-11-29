@@ -10,6 +10,7 @@ from app.application.use_cases.user import (
     CancelSubscriptionPlanUseCase,
     ChangeSubscriptionPlanUseCase,
     ChangeTrackInteractionUseCase,
+    DeleteTrackInteractionUseCase,
     DeleteUserAccountUseCase,
     GetAnnualListeningStatsUseCase,
     GetPreferredThemeUseCase,
@@ -171,6 +172,21 @@ def change_interaction(
         new_action=action,
     )
     return InteractionResponse.model_validate(interaction)
+
+
+@router.delete(
+    "/api/profile/interaction/{track_id}", response_model=ActionSuccessResponse
+)
+def delete_interaction(
+    track_id: int,
+    user_id: Annotated[int, Depends(require_user)],
+    use_case: Annotated[
+        DeleteTrackInteractionUseCase,
+        Depends(provide(DeleteTrackInteractionUseCase)),
+    ],
+) -> ActionSuccessResponse:
+    success = use_case.execute(user_id=user_id, track_id=track_id)
+    return ActionSuccessResponse(success=success)
 
 
 @router.get("/api/profile/interactions", response_model=list[InteractionResponse])
