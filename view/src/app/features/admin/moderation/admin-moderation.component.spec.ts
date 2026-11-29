@@ -388,4 +388,79 @@ describe('AdminModerationComponent', () => {
 
     component.ngOnDestroy();
   });
+
+  it('validates and submits manual offline track creation to POST /api/admin/tracks', () => {
+    const state = TestBed.inject(AdminStateService);
+    hydrateWithSampleData(state);
+    const component = TestBed.runInInjectionContext(() => new AdminModerationComponent());
+
+    component['toggleCreateTrackForm']();
+    expect(component['showCreateTrackForm']()).toBe(true);
+    component['setCreateTrackMode']('manual');
+    expect(component['createTrackMode']()).toBe('manual');
+
+    component['submitManualTrack'](new Event('submit'));
+    expect(component['moderationError']()).toContain('título, artista e gênero');
+
+    component['newTrackTitle'].set('Lagoa Serena');
+    component['newTrackArtist'].set('Banda Ribbit');
+    component['manualGenre'].set('MPB');
+    component['manualDurationSeconds'].set('0');
+    component['submitManualTrack'](new Event('submit'));
+    expect(component['moderationError']()).toContain('duração válida');
+
+    component['manualDurationSeconds'].set('215');
+    component['manualReleaseYear'].set('1800');
+    component['submitManualTrack'](new Event('submit'));
+    expect(component['moderationError']()).toContain('ano de lançamento');
+
+    component['manualReleaseYear'].set('2024');
+    component['manualAlbum'].set('Águas Claras');
+    component['manualCountry'].set('BR');
+    component['toggleManualExplicit']();
+    expect(component['manualExplicit']()).toBe(true);
+
+    component['submitManualTrack'](new Event('submit'));
+
+    const postReq = httpMock.expectOne('/api/admin/tracks');
+    expect(postReq.request.method).toBe('POST');
+    expect(postReq.request.body).toEqual({
+      title: 'Lagoa Serena',
+      artist: 'Banda Ribbit',
+      genre: 'MPB',
+      duration_seconds: 215,
+      album: 'Águas Claras',
+      country: 'BR',
+      release_year: 2024,
+      explicit: true,
+    });
+    postReq.flush({
+      track_id: 999,
+      title: 'Lagoa Serena',
+      artist: 'Banda Ribbit',
+      duration_seconds: 215,
+      genre: 'MPB',
+      explicit: true,
+      is_deleted: false,
+    });
+
+    httpMock.expectOne('/api/admin/audience').flush({
+      total_users: 2,
+      total_tracks: 3,
+      active_tracks: 3,
+      blocked_genres: {},
+    });
+    httpMock.expectOne('/api/admin/dashboard').flush({
+      total_users: 2,
+      estimated_net_revenue: 0,
+      users_by_plan: {},
+      revenue_by_plan: {},
+    });
+
+    expect(component['showCreateTrackForm']()).toBe(false);
+    expect(component['catalogActionStatus']()).toContain('Lagoa Serena');
+    expect(state.activeTracks().some((t) => t.trackId === 999)).toBe(true);
+
+    component.ngOnDestroy();
+  });
 });

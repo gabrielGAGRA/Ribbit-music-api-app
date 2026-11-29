@@ -549,8 +549,40 @@
 }
 
 .create-track-form h3 {
-  margin: 0 0 12px;
+  margin: 0;
   font-size: 14px;
+}
+
+.create-track-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin-bottom: 12px;
+}
+
+.create-mode-tabs {
+  display: inline-flex;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.create-mode-btn {
+  padding: 5px 10px;
+  border-radius: 999px;
+  border: 1px solid var(--line);
+  background: var(--panel);
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.create-mode-btn.active {
+  background: rgba(89, 148, 255, 0.14);
+  color: var(--blue);
+  border-color: rgba(89, 148, 255, 0.45);
 }
 
 .create-track-grid {

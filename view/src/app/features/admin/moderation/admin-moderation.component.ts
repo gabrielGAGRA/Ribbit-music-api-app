@@ -15,11 +15,13 @@ import type { AdminModerationReview } from '../admin-mappers';
 import type {
   AdminTrackItem,
   AdminTrackSortOption,
+  CreateAdminTrackPayload,
   ExternalTrackCandidate,
 } from '../admin-state.service';
 import { AdminStateService } from '../admin-state.service';
 
 type ModerationTab = 'catalog' | 'blocked' | 'reviews';
+type CreateTrackMode = 'search' | 'manual';
 
 function toAdminTrackSortOption(value: string): AdminTrackSortOption {
   if (
@@ -31,6 +33,57 @@ function toAdminTrackSortOption(value: string): AdminTrackSortOption {
     return value;
   }
   return 'id_asc';
+}
+
+interface ManualTrackDraft {
+  readonly title: string;
+  readonly artist: string;
+  readonly genre: string;
+  readonly durationSeconds: string;
+  readonly album: string;
+  readonly country: string;
+  readonly releaseYear: string;
+  readonly explicit: boolean;
+}
+
+function parseOptionalReleaseYear(rawYear: string): number | null | 'invalid' {
+  const yearText = rawYear.trim();
+  if (!yearText) return null;
+  const parsed = Number(yearText);
+  return Number.isInteger(parsed) && parsed >= 1900 && parsed <= 2100 ? parsed : 'invalid';
+}
+
+function buildManualTrackPayload(
+  draft: ManualTrackDraft,
+): { readonly payload: CreateAdminTrackPayload } | { readonly error: string } {
+  const title = draft.title.trim();
+  const artist = draft.artist.trim();
+  const genre = draft.genre.trim();
+  if (!title || !artist || !genre) {
+    return { error: 'Informe título, artista e gênero da faixa.' };
+  }
+  const duration = Number(draft.durationSeconds);
+  if (!Number.isFinite(duration) || duration < 1) {
+    return { error: 'Informe uma duração válida em segundos (>= 1).' };
+  }
+  const parsedYear = parseOptionalReleaseYear(draft.releaseYear);
+  if (parsedYear === 'invalid') {
+    return { error: 'Informe um ano de lançamento válido (1900–2100).' };
+  }
+  const album = draft.album.trim();
+  const country = draft.country.trim();
+  return {
+    payload: {
+      title,
+      artist,
+      genre,
+      duration_seconds: Math.round(duration),
+      ...(album ? { album } : {}),
+      ...(country ? { country } : {}),
+      ...(parsedYear !== null ? { release_year: parsedYear } : {}),
+      explicit: draft.explicit,
+    },
+  };
 }
 
 function buildCandidateCreatePayload(candidate: ExternalTrackCandidate) {
@@ -74,11 +127,19 @@ export class AdminModerationComponent implements OnInit, OnDestroy {
   protected readonly catalogSort = signal<AdminTrackSortOption>('id_asc');
   protected readonly onlyDisliked = signal<boolean>(false);
   protected readonly showCreateTrackForm = signal<boolean>(false);
+  protected readonly createTrackMode = signal<CreateTrackMode>('search');
   protected readonly isSearchingExternal = signal<boolean>(false);
   protected readonly hasSearchedExternal = signal<boolean>(false);
+  protected readonly isCreatingManualTrack = signal<boolean>(false);
   protected readonly addingCandidateKey = signal<string | null>(null);
   protected readonly newTrackTitle = signal<string>('');
   protected readonly newTrackArtist = signal<string>('');
+  protected readonly manualGenre = signal<string>('');
+  protected readonly manualDurationSeconds = signal<string>('180');
+  protected readonly manualAlbum = signal<string>('');
+  protected readonly manualReleaseYear = signal<string>('');
+  protected readonly manualCountry = signal<string>('');
+  protected readonly manualExplicit = signal<boolean>(false);
   protected readonly externalCandidates = signal<readonly ExternalTrackCandidate[]>([]);
 
   private statusTimer: ReturnType<typeof setTimeout> | null = null;
@@ -270,11 +331,67 @@ export class AdminModerationComponent implements OnInit, OnDestroy {
     this.moderationError.set('');
     this.showCreateTrackForm.update((v) => !v);
     if (!this.showCreateTrackForm()) {
-      this.newTrackTitle.set('');
-      this.newTrackArtist.set('');
-      this.externalCandidates.set([]);
-      this.hasSearchedExternal.set(false);
+      this.resetCreateTrackFields();
     }
+  }
+
+  protected setCreateTrackMode(mode: CreateTrackMode): void {
+    this.moderationError.set('');
+    this.createTrackMode.set(mode);
+  }
+
+  protected toggleManualExplicit(): void {
+    this.manualExplicit.update((v) => !v);
+  }
+
+  protected submitManualTrack(event: Event): void {
+    event.preventDefault();
+    if (this.isCreatingManualTrack()) return;
+
+    const result = buildManualTrackPayload({
+      title: this.newTrackTitle(),
+      artist: this.newTrackArtist(),
+      genre: this.manualGenre(),
+      durationSeconds: this.manualDurationSeconds(),
+      album: this.manualAlbum(),
+      country: this.manualCountry(),
+      releaseYear: this.manualReleaseYear(),
+      explicit: this.manualExplicit(),
+    });
+    if ('error' in result) {
+      this.moderationError.set(result.error);
+      return;
+    }
+
+    this.moderationError.set('');
+    this.isCreatingManualTrack.set(true);
+    this.adminState.createTrack(result.payload).subscribe({
+      next: (created) => {
+        this.isCreatingManualTrack.set(false);
+        this.resetCreateTrackFields();
+        this.showCreateTrackForm.set(false);
+        this.setTransientCatalogStatus(
+          `Faixa "${created.title}" cadastrada manualmente no catálogo.`,
+        );
+      },
+      error: (err: Error) => {
+        this.isCreatingManualTrack.set(false);
+        this.moderationError.set(err.message);
+      },
+    });
+  }
+
+  private resetCreateTrackFields(): void {
+    this.newTrackTitle.set('');
+    this.newTrackArtist.set('');
+    this.manualGenre.set('');
+    this.manualDurationSeconds.set('180');
+    this.manualAlbum.set('');
+    this.manualReleaseYear.set('');
+    this.manualCountry.set('');
+    this.manualExplicit.set(false);
+    this.externalCandidates.set([]);
+    this.hasSearchedExternal.set(false);
   }
 
   protected updateTextSignal(targetSignal: { set: (value: string) => void }, event: Event): void {

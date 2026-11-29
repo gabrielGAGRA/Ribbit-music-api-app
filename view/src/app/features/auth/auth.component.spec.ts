@@ -783,8 +783,6 @@ describe('AuthComponent', () => {
     expect(component['authView']()).toBe('forgot-password');
     component['backToLogin']();
     expect(component['authView']()).toBe('login');
-
-    component['openAdminConsole']();
   });
 });
 
@@ -860,6 +858,7 @@ describe('AuthComponent DOM', () => {
     });
 
     expect(fixture.nativeElement.querySelector('.google-modal-card')).toBeNull();
+    expect(fixture.nativeElement.textContent).not.toContain('Acessar Console Admin');
 
     const googleButton = fixture.nativeElement.querySelector(
       '.google-login-btn',
@@ -875,6 +874,7 @@ describe('AuthComponent DOM', () => {
     fixture.detectChanges();
 
     expect(fixture.nativeElement.querySelector('.google-modal-card')).toBeNull();
+    expect(fixture.nativeElement.textContent).not.toContain('Acessar Console Admin');
     expect(initialize).toHaveBeenCalledWith(
       expect.objectContaining({
         client_id: 'dom-client-id.apps.googleusercontent.com',
