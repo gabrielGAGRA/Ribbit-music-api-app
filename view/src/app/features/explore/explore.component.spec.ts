@@ -404,4 +404,36 @@ describe('ExploreComponent', () => {
     expect(filters.minDuration()).toBeNull();
     expect(filters.maxDuration()).toBeNull();
   });
+
+  it('parses string duration when durationSeconds is absent and handles search error fallback', () => {
+    const state = TestBed.inject(RibbitStateService);
+    const filters = TestBed.inject(ExploreFilterStateService);
+    state.songs.set([
+      {
+        trackId: 3,
+        title: 'String Time',
+        artist: 'Artist',
+        genre: 'Pop',
+        time: '2:00',
+        image: '',
+        album: 'Single',
+        year: '2023',
+        match: 80,
+      },
+    ]);
+    filters.minDuration.set(100);
+    filters.maxDuration.set(150);
+    expect(component['filteredSongs']().map((s) => s.title)).toEqual(['String Time']);
+
+    writeAuthToken('jwt-search-token');
+    const httpMock = TestBed.inject(HttpTestingController);
+    component['triggerSearch']();
+    const req = httpMock.expectOne((r) => r.url === '/api/tracks/search');
+    req.flush({ detail: 'Server Error' }, { status: 500, statusText: 'Server Error' });
+    expect(component['isSearching']()).toBe(false);
+    expect(component['filteredSongs']().map((s) => s.title)).toEqual(['String Time']);
+
+    component.ngOnInit();
+    httpMock.match('/api/reviews/feed').forEach((r) => r.flush([]));
+  });
 });
