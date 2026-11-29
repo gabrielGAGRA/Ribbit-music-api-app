@@ -35,6 +35,7 @@ Table tracks {
   spotify_id text
   title text [not null]
   artist text [not null]
+  album text
   duration_seconds integer [not null]
   genre text [not null]
   country text
@@ -200,7 +201,16 @@ Table track_accesses {
 Table platform_cost_settings {
   settings_id integer [pk, note: 'Singleton: CHECK (settings_id = 1)']
   content_cost_per_track real [not null, default: 0.04]
-  infrastructure_fixed_cost real [not null, default: 10.00]
-  infrastructure_cost_per_user real [not null, default: 0.50]
+  infrastructure_fixed_cost real [not null, default: 25.00]
+  infrastructure_cost_per_user real [not null, default: 0.00]
+  updated_at text [not null]
+}
+
+Table firestore_usage_counters {
+  metric_date text [pk]
+  reads_count integer [not null, default: 0]
+  writes_count integer [not null, default: 0]
+  deletes_count integer [not null, default: 0]
+  egress_bytes integer [not null, default: 0]
   updated_at text [not null]
 }
