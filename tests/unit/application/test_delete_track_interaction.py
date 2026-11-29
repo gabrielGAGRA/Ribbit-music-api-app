@@ -45,7 +45,9 @@ def test_delete_track_interaction_removes_dislike_for_premium_user() -> None:
         age=25,
         plan_id=2,
     )
-    plan_repo.find_by_id.return_value = Plan(plan_id=2, name="Pro", initial_monthly_price=19.9)
+    plan_repo.find_by_id.return_value = Plan(
+        plan_id=2, name="Pro", initial_monthly_price=19.9
+    )
     interaction_repo.find_by_user_and_track.return_value = Interaction(
         interaction_id=1,
         user_id=7,
@@ -70,7 +72,9 @@ def test_delete_track_interaction_requires_premium() -> None:
         age=25,
         plan_id=1,
     )
-    plan_repo.find_by_id.return_value = Plan(plan_id=1, name="Free", initial_monthly_price=0.0)
+    plan_repo.find_by_id.return_value = Plan(
+        plan_id=1, name="Free", initial_monthly_price=0.0
+    )
 
     with pytest.raises(PermissionDeniedError):
         use_case.execute(user_id=7, track_id=42)
@@ -88,7 +92,9 @@ def test_delete_track_interaction_raises_when_missing() -> None:
         age=25,
         plan_id=2,
     )
-    plan_repo.find_by_id.return_value = Plan(plan_id=2, name="Pro", initial_monthly_price=19.9)
+    plan_repo.find_by_id.return_value = Plan(
+        plan_id=2, name="Pro", initial_monthly_price=19.9
+    )
     interaction_repo.find_by_user_and_track.return_value = None
 
     with pytest.raises(EntityNotFoundError):
