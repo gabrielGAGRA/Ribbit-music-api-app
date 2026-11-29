@@ -6,9 +6,9 @@ import { IconComponent } from '@shared/icon.component';
 import { AdminDomainError } from '../admin-domain-error';
 import { AdminStateService } from '../admin-state.service';
 
-const USD_FORMATTER = new Intl.NumberFormat('en-US', {
+const BRL_FORMATTER = new Intl.NumberFormat('pt-BR', {
   style: 'currency',
-  currency: 'USD',
+  currency: 'BRL',
 });
 
 export interface FirestoreQuotaRow {
@@ -53,7 +53,7 @@ export class AdminDashboardComponent {
   private readonly router = inject(Router, { optional: true });
 
   protected readonly formattedNetRevenue = computed<string>(() =>
-    USD_FORMATTER.format(this.adminState.executiveDashboard().estimatedNetRevenue),
+    BRL_FORMATTER.format(this.adminState.executiveDashboard().estimatedNetRevenue),
   );
 
   protected readonly isNetNegative = computed<boolean>(
@@ -218,7 +218,7 @@ export class AdminDashboardComponent {
   });
 
   protected formatCurrency(amount: number): string {
-    return USD_FORMATTER.format(amount);
+    return BRL_FORMATTER.format(amount);
   }
 
   protected goToPlans(): void {

@@ -99,7 +99,10 @@ describe('AdminDashboardComponent', () => {
 
     const component = TestBed.runInInjectionContext(() => new AdminDashboardComponent());
 
-    expect(component['formattedNetRevenue']()).toContain('72.60');
+    expect(component['formattedNetRevenue']()).toContain('R$');
+    expect(component['formattedNetRevenue']()).toContain('72,60');
+    expect(component['formatCurrency'](100)).toContain('R$');
+    expect(component['formatCurrency'](100)).toContain('100,00');
     expect(component['adminCount']()).toBe(2);
     expect(component['blockedTrackCount']()).toBe(2);
     expect(component['catalogAvailabilityPercent']()).toBe(71);
