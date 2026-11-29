@@ -1,5 +1,7 @@
 """Collaborative Jam session presentation schemas."""
 
+from datetime import datetime
+
 from pydantic import BaseModel, ConfigDict, Field
 
 from app.presentation.schemas.playlists import TrackResponse
@@ -98,6 +100,7 @@ class JamResponse(BaseModel):
     room_code: str
     is_active: bool
     current_track_id: int | None = None
+    current_track_started_at: datetime | None = None
     duration_minutes: int = 60
     max_superlikes: int = 10
     superlikes_used: int = 0

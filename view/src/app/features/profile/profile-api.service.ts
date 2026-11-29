@@ -83,6 +83,11 @@ export class ProfileApiService {
     });
   }
 
+  /** Deletes an existing track swipe interaction (requires paid plan). */
+  deleteInteraction(trackId: number): Observable<ActionSuccessApiDto> {
+    return this.http.delete<ActionSuccessApiDto>(`/api/profile/interaction/${trackId}`);
+  }
+
   /** Lists genres blocked by the authenticated user. */
   listBlockedGenres(): Observable<readonly string[]> {
     return this.http.get<readonly string[]>('/api/profile/blocked-genres');

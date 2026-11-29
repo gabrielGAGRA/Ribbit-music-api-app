@@ -118,6 +118,17 @@ describe('JamsComponent', () => {
     expect(component['jamSuperlikesCount']()).toBe(1);
   });
 
+  it('unlocks audio for likes but not rejects', () => {
+    const unlockAudio = vi.spyOn(state, 'unlockAudio').mockImplementation(() => {});
+    state.jamDeckSongs.set([makeSong(1, 'Track 1'), makeSong(2, 'Track 2')]);
+
+    component['decideJamCard']('like');
+    expect(unlockAudio).toHaveBeenCalledOnce();
+
+    component['decideJamCard']('reject');
+    expect(unlockAudio).toHaveBeenCalledOnce();
+  });
+
   it('should disable browser touch-action on jam swipe card and stack join form on mobile', () => {
     const globalStyles = readFileSync(resolve(__dirname, '../../../styles.css'), 'utf8');
     const componentStyles = readFileSync(resolve(__dirname, './jams.component.css'), 'utf8');
@@ -1458,5 +1469,36 @@ describe('JamsComponent', () => {
     component['finishJamCardDrag']();
     expect(component['jamDrag']()).toEqual({ x: 0, y: 0 });
     expect(component['isDraggingJam']()).toBe(false);
+  });
+
+  it('computes remaining playback time and progress from the active track start time', () => {
+    const track = makeSong(12, 'Current Track');
+    const startedAt = new Date(Date.now() - 30_500).toISOString();
+    state.jamState.update((jam) => ({
+      ...jam,
+      currentTrack: track,
+      currentTrackStartedAt: startedAt,
+    }));
+
+    expect(component['currentSong']().trackId).toBe(12);
+    expect(component['currentTrackRemainingSeconds']()).toBe(150);
+    expect(component['currentTrackRemainingLabel']()).toBe('2:30');
+    expect(component['currentTrackProgressPercent']()).toBe(17);
+
+    state.jamState.update((jam) => ({
+      ...jam,
+      currentTrackStartedAt: 'invalid-date',
+    }));
+    expect(component['currentTrackRemainingSeconds']()).toBeNull();
+    expect(component['currentTrackRemainingLabel']()).toBeNull();
+    expect(component['currentTrackProgressPercent']()).toBe(0);
+
+    state.jamState.update((jam) => ({
+      ...jam,
+      currentTrack: undefined,
+      currentTrackStartedAt: null,
+    }));
+    expect(component['currentTrackRemainingSeconds']()).toBeNull();
+    expect(component['currentTrackProgressPercent']()).toBe(0);
   });
 });

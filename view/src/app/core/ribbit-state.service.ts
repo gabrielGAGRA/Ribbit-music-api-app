@@ -1261,42 +1261,56 @@ export class RibbitStateService implements OnDestroy {
     this.notify('Último swipe desfeito. Avalie a faixa novamente.');
   }
 
-  /** Revises a previous interaction from Collection via PUT /api/profile/interaction. */
+  /** Unlocks HTMLAudioElement playback inside a user gesture for upcoming transitions. */
+  unlockAudio(): void {
+    this.audioPlayer.unlock();
+  }
+
+  /** Revises a previous interaction from Collection via DELETE/PUT /api/profile/interaction. */
   reviseCollectionItem(song: Song, currentKind: DecisionKind): void {
     if (song.trackId === undefined || this.userId() === null) {
       return;
     }
-    const targetAction = currentKind === 'reject' ? 'like' : 'dislike';
+    const handleError = (err: unknown): void => {
+      if (isPremiumRequiredError(err)) {
+        this.promptPlanUpgrade(
+          'Revisar músicas rejeitadas ou alterar escolhas passadas é exclusivo dos planos Ribbit Pro e Família.',
+        );
+        return;
+      }
+      const apiErr = toApiError(err);
+      if (apiErr.rawMessage === 'Track is restricted for minor users.') {
+        this.notifyMinorSongRestriction(song);
+      }
+      this.notify(apiErr.message);
+    };
+
+    if (currentKind === 'reject') {
+      this.profileApi.deleteInteraction(song.trackId).subscribe({
+        next: () => {
+          this.removeSongFromLocalCollections(song);
+          this.refreshInteractedCollections();
+          this.discoverySong.set(song);
+          this.isDeckEmpty.set(false);
+          this.isLoadingDiscovery.set(false);
+          this.notify(`"${song.title}" foi removida dos dislikes e ganhou uma segunda chance!`);
+        },
+        error: handleError,
+      });
+      return;
+    }
+
     this.profileApi
       .changeInteraction({
         trackId: song.trackId,
-        newAction: targetAction,
+        newAction: 'dislike',
       })
       .subscribe({
         next: () => {
           this.refreshInteractedCollections();
-          if (currentKind === 'reject') {
-            this.discoverySong.set(song);
-            this.isDeckEmpty.set(false);
-            this.isLoadingDiscovery.set(false);
-            this.notify(`"${song.title}" ganhou uma segunda chance!`);
-          } else {
-            this.notify(`"${song.title}" foi atualizada na sua coleção.`);
-          }
+          this.notify(`"${song.title}" foi atualizada na sua coleção.`);
         },
-        error: (err: unknown) => {
-          if (isPremiumRequiredError(err)) {
-            this.promptPlanUpgrade(
-              'Revisar músicas rejeitadas ou alterar escolhas passadas é exclusivo dos planos Ribbit Pro e Família.',
-            );
-            return;
-          }
-          const apiErr = toApiError(err);
-          if (apiErr.rawMessage === 'Track is restricted for minor users.') {
-            this.notifyMinorSongRestriction(song);
-          }
-          this.notify(apiErr.message);
-        },
+        error: handleError,
       });
   }
 
@@ -1994,6 +2008,33 @@ export class RibbitStateService implements OnDestroy {
     }
   }
 
+  private songSignature(song: Song): string {
+    return `${song.title.trim().toLowerCase()}|${song.artist.trim().toLowerCase()}`;
+  }
+
+  private isSameSong(a: Song, b: Song): boolean {
+    if (a.trackId !== undefined && b.trackId !== undefined) {
+      return a.trackId === b.trackId || this.songSignature(a) === this.songSignature(b);
+    }
+    return this.songSignature(a) === this.songSignature(b);
+  }
+
+  private pushUniqueSong(
+    target: Song[],
+    seenIds: Set<number>,
+    seenSignatures: Set<string>,
+    song: Song,
+  ): void {
+    const sig = this.songSignature(song);
+    if (seenSignatures.has(sig)) return;
+    if (song.trackId !== undefined && seenIds.has(song.trackId)) return;
+    seenSignatures.add(sig);
+    if (song.trackId !== undefined) {
+      seenIds.add(song.trackId);
+    }
+    target.push(song);
+  }
+
   private applyInteractedHistory(
     recentItems: readonly RecentInteractedTrackApiDto[],
     _totalCount: number,
@@ -2001,17 +2042,23 @@ export class RibbitStateService implements OnDestroy {
     const likes: Song[] = [];
     const loved: Song[] = [];
     const rejected: Song[] = [];
+    const likedIds = new Set<number>();
+    const likedSigs = new Set<string>();
+    const lovedIds = new Set<number>();
+    const lovedSigs = new Set<string>();
+    const rejectedIds = new Set<number>();
+    const rejectedSigs = new Set<string>();
 
     for (const entry of recentItems) {
       const song = mapTrackDtoToSong(entry.track);
       const kind = mapApiActionToDecision(entry.interaction.action);
       if (kind === 'love') {
-        loved.push(song);
-        likes.push(song);
+        this.pushUniqueSong(loved, lovedIds, lovedSigs, song);
+        this.pushUniqueSong(likes, likedIds, likedSigs, song);
       } else if (kind === 'like') {
-        likes.push(song);
+        this.pushUniqueSong(likes, likedIds, likedSigs, song);
       } else {
-        rejected.push(song);
+        this.pushUniqueSong(rejected, rejectedIds, rejectedSigs, song);
       }
     }
 
@@ -2021,32 +2068,26 @@ export class RibbitStateService implements OnDestroy {
   }
 
   private removeSongFromLocalCollections(song: Song): void {
-    const notSame = (item: Song): boolean =>
-      song.trackId !== undefined ? item.trackId !== song.trackId : item.title !== song.title;
-
-    this.likedSongs.update((list) => list.filter((item) => notSame(item)));
-    this.lovedSongs.update((list) => list.filter((item) => notSame(item)));
-    this.rejectedSongs.update((list) => list.filter((item) => notSame(item)));
+    this.likedSongs.update((list) => list.filter((item) => !this.isSameSong(item, song)));
+    this.lovedSongs.update((list) => list.filter((item) => !this.isSameSong(item, song)));
+    this.rejectedSongs.update((list) => list.filter((item) => !this.isSameSong(item, song)));
   }
 
   private applyLocalSwipeCollectionUpdate(song: Song, kind: DecisionKind): void {
-    const notSame = (item: Song): boolean =>
-      song.trackId !== undefined ? item.trackId !== song.trackId : item.title !== song.title;
-
     this.likedSongs.update((list) =>
       kind === 'reject'
-        ? list.filter((item) => notSame(item))
-        : [song, ...list.filter((item) => notSame(item))],
+        ? list.filter((item) => !this.isSameSong(item, song))
+        : [song, ...list.filter((item) => !this.isSameSong(item, song))],
     );
     this.lovedSongs.update((list) =>
       kind === 'love'
-        ? [song, ...list.filter((item) => notSame(item))]
-        : list.filter((item) => notSame(item)),
+        ? [song, ...list.filter((item) => !this.isSameSong(item, song))]
+        : list.filter((item) => !this.isSameSong(item, song)),
     );
     this.rejectedSongs.update((list) =>
       kind === 'reject'
-        ? [song, ...list.filter((item) => notSame(item))]
-        : list.filter((item) => notSame(item)),
+        ? [song, ...list.filter((item) => !this.isSameSong(item, song))]
+        : list.filter((item) => !this.isSameSong(item, song)),
     );
   }
 
@@ -2322,6 +2363,7 @@ export class RibbitStateService implements OnDestroy {
           accumulatedMinutes: effectiveAccumulatedMinutes,
           superlikesCount: effectiveSuperlikes,
         });
+        this.maybeStartJamTrackPlayback(currentJam, mapped);
         if (!mapped.active) {
           this.stopJamPolling();
         }
@@ -2330,6 +2372,16 @@ export class RibbitStateService implements OnDestroy {
         // Keep last valid Jam state during transient poll hiccups
       },
     });
+  }
+
+  private maybeStartJamTrackPlayback(currentJam: JamState, mapped: JamState): void {
+    const previousTrackId = currentJam.currentTrack?.trackId;
+    const nextTrack = mapped.currentTrack;
+    if (!mapped.active || !nextTrack?.previewUrl) return;
+    if (nextTrack.trackId === previousTrackId) return;
+    if (this.activePage() !== 'jams') return;
+    this.audioPlayer.loadTrack(nextTrack.previewUrl);
+    this.audioPlayer.play();
   }
 
   private startJamPolling(jamId: number): void {

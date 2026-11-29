@@ -72,7 +72,14 @@ export class AdminUsersComponent {
 
   protected readonly filteredAccessHistory = computed<readonly AdminTrackAccessEntry[]>(() => {
     const query = this.searchQuery().trim().toLowerCase();
-    const entries = this.adminState.accessHistory();
+    const seen = new Set<string>();
+    const entries: AdminTrackAccessEntry[] = [];
+    for (const entry of this.adminState.accessHistory()) {
+      const key = `${entry.userId}:${entry.trackId}:${entry.source}:${entry.accessedAt}`;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      entries.push(entry);
+    }
     if (!query) return entries;
     return entries.filter(
       (entry) =>

@@ -161,6 +161,36 @@
   opacity: 0.85;
 }
 
+.now-playing-times {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 2px;
+}
+
+.track-remaining-label {
+  font-size: 11px;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.track-remaining-bar {
+  height: 3px;
+  border-radius: 999px;
+  background: var(--border);
+  overflow: hidden;
+  margin: -4px 0 10px;
+  opacity: 0.75;
+}
+
+.track-remaining-bar i {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: var(--accent, #22c55e);
+  transition: width 0.4s linear;
+}
+
 .jam-deck-stage {
   position: relative;
   width: 100%;

@@ -12,6 +12,9 @@ from app.application.use_cases.user.change_subscription_plan import (
 from app.application.use_cases.user.change_track_interaction import (
     ChangeTrackInteractionUseCase,
 )
+from app.application.use_cases.user.delete_track_interaction import (
+    DeleteTrackInteractionUseCase,
+)
 from app.application.use_cases.user.delete_user_account import (
     DeleteUserAccountUseCase,
 )
@@ -63,6 +66,7 @@ __all__ = [
     "CancelSubscriptionPlanUseCase",
     "ChangeSubscriptionPlanUseCase",
     "ChangeTrackInteractionUseCase",
+    "DeleteTrackInteractionUseCase",
     "DeleteUserAccountUseCase",
     "GetAnnualListeningStatsUseCase",
     "GetPreferredThemeUseCase",
