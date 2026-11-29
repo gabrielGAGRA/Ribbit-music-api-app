@@ -173,7 +173,7 @@ describe('ExploreComponent', () => {
       (r) =>
         r.url === '/api/tracks/search' &&
         r.params.get('query') === 'Bloom' &&
-        r.params.get('include_deleted') === 'true',
+        r.params.get('include_deleted') === null,
     );
     expect(req.request.method).toBe('GET');
     req.flush([

@@ -120,6 +120,7 @@ export class ExploreComponent implements OnInit {
       .songs()
       .filter(
         (s) =>
+          !s.isDeleted &&
           this.matchesLocalTextFilters(s) &&
           this.matchesLocalDateRange(s) &&
           (minRating === null || (s.averageRating ?? 0) >= minRating),
@@ -237,7 +238,6 @@ export class ExploreComponent implements OnInit {
         ...(endYear !== undefined ? { endYear } : {}),
         ...(minRating !== null ? { minRating } : {}),
         ...(sortBy !== 'default' ? { sortBy } : {}),
-        includeDeleted: true,
         limit: 30,
       })
       .pipe(

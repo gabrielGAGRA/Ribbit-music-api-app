@@ -98,7 +98,7 @@
         </div>
       } @else {
         @for (item of filteredSongs(); track item.trackId ?? item.title) {
-          <div class="song-row" [class.song-row-unavailable]="item.isDeleted">
+          <div class="song-row">
             <button
               class="song-cover"
               (click)="selectSong(item)"
@@ -110,9 +110,6 @@
               <strong>{{ item.title }}</strong>
               <span>
                 {{ item.artist }}
-                @if (item.isDeleted) {
-                  <span class="unavailable-badge">Indisponível</span>
-                }
                 @if (getVisibleRating(item); as visibleRating) {
                   <span class="track-rating-badge">
                     ★ {{ visibleRating }} ({{ item.reviewCount }})
