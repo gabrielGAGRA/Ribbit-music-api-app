@@ -4,6 +4,7 @@ from unittest.mock import MagicMock
 
 import pytest
 
+from app.application.dtos.admin_dtos import UpdateAdminRoleCommand
 from app.application.ports.repositories.user_repository import UserRepositoryPort
 from app.application.use_cases.admin.update_admin_role import (
     UpdateAdminRoleUseCase,
@@ -138,3 +139,30 @@ def test_update_admin_role_blocks_promoting_minor() -> None:
         use_case.execute(admin_id=1, target_user_id=2, is_admin=True)
 
     user_repo.save.assert_not_called()
+
+
+def test_update_admin_role_command_and_missing_arg_value_error() -> None:
+    target = User(
+        user_id=2,
+        email="user@example.com",
+        password_hash="pw",
+        display_name="User",
+        age=25,
+        plan_id=1,
+        is_admin=False,
+    )
+    user_repo = MagicMock(spec=UserRepositoryPort)
+    user_repo.find_by_id.return_value = target
+    user_repo.save.side_effect = lambda u: u
+
+    use_case = UpdateAdminRoleUseCase(user_repo=user_repo)
+
+    with pytest.raises(
+        ValueError, match="admin_id, target_user_id, and is_admin are required"
+    ):
+        use_case.execute(admin_id=1, target_user_id=2)
+
+    result = use_case.execute(
+        UpdateAdminRoleCommand(admin_id=1, target_user_id=2, is_admin=True)
+    )
+    assert result.is_admin is True

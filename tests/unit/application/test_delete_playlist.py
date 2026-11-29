@@ -12,7 +12,7 @@ from app.application.ports.repositories.user_repository import UserRepositoryPor
 from app.application.use_cases.playlist.delete_playlist import (
     DeletePlaylistUseCase,
 )
-from app.domain.exceptions import PermissionDeniedError
+from app.domain.exceptions import EntityNotFoundError, PermissionDeniedError
 from app.domain.models import Playlist, User
 
 
@@ -63,3 +63,50 @@ def test_delete_playlist_non_owner_raises_permission_denied() -> None:
         use_case.execute(DeletePlaylistCommand(playlist_id=5, user_id=2))
 
     playlist_repo.delete.assert_not_called()
+
+
+def test_delete_playlist_positional_args_and_missing_arg_value_error() -> None:
+    user = User(
+        user_id=1,
+        email="owner@ribbit.com",
+        password_hash="pw",
+        display_name="Owner",
+        age=30,
+        plan_id=1,
+    )
+    playlist = Playlist(playlist_id=5, user_id=1, name="My Playlist")
+    user_repo = MagicMock(spec=UserRepositoryPort)
+    user_repo.find_by_id.return_value = user
+    playlist_repo = MagicMock(spec=PlaylistRepositoryPort)
+    playlist_repo.find_by_id.return_value = playlist
+    playlist_repo.delete.return_value = True
+
+    use_case = DeletePlaylistUseCase(user_repo=user_repo, playlist_repo=playlist_repo)
+
+    with pytest.raises(ValueError, match="user_id must be provided"):
+        use_case.execute(5)
+
+    assert use_case.execute(5, 1) is True
+    playlist_repo.delete.assert_called_once_with(5)
+
+
+def test_delete_playlist_missing_user_or_playlist_raises_not_found() -> None:
+    user_repo = MagicMock(spec=UserRepositoryPort)
+    user_repo.find_by_id.return_value = None
+    playlist_repo = MagicMock(spec=PlaylistRepositoryPort)
+    use_case = DeletePlaylistUseCase(user_repo=user_repo, playlist_repo=playlist_repo)
+
+    with pytest.raises(EntityNotFoundError, match="User with ID 1 not found"):
+        use_case.execute(5, 1)
+
+    user_repo.find_by_id.return_value = User(
+        user_id=1,
+        email="owner@ribbit.com",
+        password_hash="pw",
+        display_name="Owner",
+        age=30,
+        plan_id=1,
+    )
+    playlist_repo.find_by_id.return_value = None
+    with pytest.raises(EntityNotFoundError, match="Playlist with ID 5 not found"):
+        use_case.execute(5, 1)

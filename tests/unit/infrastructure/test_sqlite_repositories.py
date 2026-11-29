@@ -1556,3 +1556,263 @@ def test_list_active_populates_average_rating_and_affects_recommendation_score(
     assert score_track_for_user(
         active[high_track.track_id], user
     ) > score_track_for_user(active[low_track.track_id], user)
+
+
+def test_bulk_upsert_tracks_persists_album_and_deduplicates(
+    conn: sqlite3.Connection,
+) -> None:
+    track_repo = SQLiteTrackRepository(conn)
+
+    assert track_repo.bulk_upsert_tracks([]) == (0, 0)
+
+    initial_tracks = [
+        Track(
+            spotify_id="sp-1",
+            title="Track One",
+            artist="Artist Alpha",
+            album="Album One",
+            duration_seconds=200,
+            genre="Pop",
+            country="US",
+            release_year=2022,
+        ),
+        Track(
+            spotify_id=None,
+            title="Track Two",
+            artist="Artist Beta",
+            album="Album Two",
+            duration_seconds=220,
+            genre="Rock",
+            country="BR",
+            release_year=2023,
+        ),
+    ]
+    inserted, updated = track_repo.bulk_upsert_tracks(initial_tracks)
+    assert (inserted, updated) == (2, 0)
+
+    all_tracks = track_repo.find_by_filters(limit=10)
+    by_title = {t.title: t for t in all_tracks}
+    assert by_title["Track One"].album == "Album One"
+    assert by_title["Track Two"].album == "Album Two"
+
+    # Dedup by spotify_id and case-insensitive (title, artist), while inserting a new one
+    dup_and_new = [
+        Track(
+            spotify_id="sp-1",
+            title="Different Title",
+            artist="Different Artist",
+            album="Other Album",
+            duration_seconds=180,
+            genre="Pop",
+        ),
+        Track(
+            spotify_id="sp-new-for-dup-title",
+            title="  track two  ".strip().upper(),
+            artist="ARTIST BETA",
+            album="Other Album",
+            duration_seconds=180,
+            genre="Rock",
+        ),
+        Track(
+            spotify_id="sp-3",
+            title="Track Three",
+            artist="Artist Gamma",
+            album="Album Three",
+            duration_seconds=240,
+            genre="Jazz",
+        ),
+    ]
+    inserted_2, updated_2 = track_repo.bulk_upsert_tracks(dup_and_new)
+    assert (inserted_2, updated_2) == (1, 0)
+    assert len(track_repo.find_by_filters(limit=10)) == 3
+
+
+def test_fetch_random_probes_wrap_around_and_review_metrics(
+    conn: sqlite3.Connection,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import app.infrastructure.repositories.track_repository as track_repo_mod
+
+    user_repo = SQLiteUserRepository(conn)
+    plan_repo = SQLitePlanRepository(conn)
+    track_repo = SQLiteTrackRepository(conn)
+    review_repo = SQLiteReviewRepository(conn)
+
+    plan = plan_repo.save(
+        Plan(name="Free", initial_monthly_price=0.0, initial_max_profiles=1)
+    )
+    assert plan.plan_id is not None
+    user = user_repo.save(
+        User(
+            email="probe@ribbit.com",
+            password_hash="pw",
+            display_name="Prober",
+            age=28,
+            plan_id=plan.plan_id,
+        )
+    )
+    assert user.user_id is not None
+
+    saved_tracks: list[Track] = []
+    for idx in range(10):
+        t = track_repo.save(
+            Track(
+                title=f"Probe Track {idx}",
+                artist=f"Probe Artist {idx}",
+                duration_seconds=180 + idx,
+                genre="Indie",
+            )
+        )
+        saved_tracks.append(t)
+
+    first_id = saved_tracks[0].track_id
+    last_id = saved_tracks[-1].track_id
+    assert first_id is not None and last_id is not None
+
+    review_repo.save(
+        ReviewComment(
+            user_id=user.user_id,
+            track_id=last_id,
+            initial_rating=4,
+            text="Solid",
+        )
+    )
+
+    assert (
+        track_repo._fetch_random_probes("is_deleted = 0", [], target=0, seen_ids=set())
+        == []
+    )
+
+    # Force start_id=last_id with target>16 (per_probe=2) to trigger wrap-around
+    monkeypatch.setattr(track_repo_mod, "_RANDOM_ORDER_MAX_ROWS", 4)
+    with monkeypatch.context() as m:
+        m.setattr(track_repo_mod.random, "randint", lambda a, b: b)
+        probed_rows = track_repo._fetch_random_probes(
+            "is_deleted = 0", [], target=18, seen_ids=set()
+        )
+    probed_ids = {int(r["track_id"]) for r in probed_rows}
+    assert last_id in probed_ids
+    assert any(tid < last_id for tid in probed_ids)
+    assert len(probed_rows) >= 2
+
+    # Also exercise list_active using _fetch_random_probes path and _attach_review_metrics
+    active = track_repo.list_active(limit=4)
+    assert 1 <= len(active) <= 4
+    attached = track_repo._attach_review_metrics([saved_tracks[-1]])
+    assert attached[0].average_rating == 4.0
+    assert attached[0].review_count == 1
+
+
+def test_track_repository_helper_functions_and_empty_list_active(
+    conn: sqlite3.Connection,
+) -> None:
+    from app.infrastructure.repositories.track_repository import (
+        _append_like_clause,
+        _normalize_year_sequence,
+        _sqlite_translate,
+        _to_flexible_like,
+    )
+
+    assert _normalize_year_sequence(None) == []
+    assert _normalize_year_sequence(2024) == [2024]
+    assert _normalize_year_sequence([2020, " 02021 ", "bad", None]) == [2020, 2021]  # type: ignore[list-item]
+
+    assert _sqlite_translate(None, "abc", "xyz") is None
+    assert _sqlite_translate("abca", "ac", "1") == "1b1"
+
+    assert _to_flexible_like("ab") == "ab"
+    assert _to_flexible_like("  ab ") == "ab"
+    assert _to_flexible_like("cafe") == "__f_"
+
+    conditions: list[str] = []
+    params: list[object] = []
+    _append_like_clause(conditions, params, "artist", ["xy"])
+    assert conditions == ["(lower(artist) LIKE ?)"]
+    assert params == ["%xy%"]
+
+    track_repo = SQLiteTrackRepository(conn)
+    assert track_repo.list_active(limit=10) == []
+
+
+def test_list_active_ignores_soft_deleted_reviews_and_filters_album_duration(
+    conn: sqlite3.Connection,
+) -> None:
+    user_repo = SQLiteUserRepository(conn)
+    plan_repo = SQLitePlanRepository(conn)
+    track_repo = SQLiteTrackRepository(conn)
+    review_repo = SQLiteReviewRepository(conn)
+
+    plan = plan_repo.save(
+        Plan(name="Free", initial_monthly_price=0.0, initial_max_profiles=1)
+    )
+    assert plan.plan_id is not None
+    user = user_repo.save(
+        User(
+            email="softdel@ribbit.com",
+            password_hash="pw",
+            display_name="SoftDel",
+            age=22,
+            plan_id=plan.plan_id,
+        )
+    )
+    assert user.user_id is not None
+
+    t1 = track_repo.save(
+        Track(
+            title="Short Song",
+            artist="Band",
+            album="Target Album",
+            duration_seconds=120,
+            genre="Pop",
+        )
+    )
+    t2 = track_repo.save(
+        Track(
+            title="Mid Song",
+            artist="Band",
+            album="Target Album",
+            duration_seconds=210,
+            genre="Pop",
+        )
+    )
+    t3 = track_repo.save(
+        Track(
+            title="Long Song",
+            artist="Band",
+            album="Target Album",
+            duration_seconds=350,
+            genre="Pop",
+        )
+    )
+    t4 = track_repo.save(
+        Track(
+            title="Other Album Song",
+            artist="Band",
+            album="Other Album",
+            duration_seconds=210,
+            genre="Pop",
+        )
+    )
+    assert t1.track_id is not None and t2.track_id is not None
+    assert t3.track_id is not None and t4.track_id is not None
+
+    review_repo.save(
+        ReviewComment(
+            user_id=user.user_id,
+            track_id=t2.track_id,
+            initial_rating=2,
+            text="Deleted review",
+            is_deleted=True,
+        )
+    )
+
+    active = {t.track_id: t for t in track_repo.list_active(limit=10)}
+    assert active[t2.track_id].average_rating is None
+    assert active[t2.track_id].review_count == 0
+
+    filtered = track_repo.find_by_filters(
+        album="Target Album",
+        min_duration_seconds=180,
+        max_duration_seconds=250,
+    )
+    assert [t.track_id for t in filtered] == [t2.track_id]

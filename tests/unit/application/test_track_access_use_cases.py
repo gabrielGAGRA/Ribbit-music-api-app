@@ -334,3 +334,50 @@ def test_interaction_use_cases_record_track_access_sources() -> None:
         assert sources == {"swipe", "search", "playlist"}
     finally:
         conn.close()
+
+
+def test_list_user_access_history_missing_user_and_minor_filtering() -> None:
+    (
+        conn,
+        user_repo,
+        _plan_repo,
+        track_repo,
+        _interaction_repo,
+        _playlist_repo,
+        access_repo,
+        _adult,
+        minor,
+        active_track,
+        explicit_track,
+        deleted_track,
+    ) = _setup_repos()
+    try:
+        assert minor.user_id is not None
+        assert active_track.track_id is not None
+        assert explicit_track.track_id is not None
+        assert deleted_track.track_id is not None
+
+        for tid in (
+            active_track.track_id,
+            explicit_track.track_id,
+            deleted_track.track_id,
+        ):
+            access_repo.record(
+                TrackAccess(
+                    user_id=minor.user_id,
+                    track_id=tid,
+                    source="play",
+                    accessed_at=datetime.now(tz=UTC),
+                )
+            )
+
+        uc = ListUserAccessHistoryUseCase(user_repo, track_repo, access_repo)
+
+        with pytest.raises(EntityNotFoundError, match="User with ID 99999 not found"):
+            uc.execute(99999)
+
+        result = uc.execute(minor.user_id)
+        assert [item.track_id for item in result.items] == [active_track.track_id]
+        assert result.seen_track_ids == [active_track.track_id]
+    finally:
+        conn.close()

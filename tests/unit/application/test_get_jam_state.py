@@ -216,3 +216,137 @@ def test_get_jam_state_requires_spotify_connection_when_unlinked() -> None:
     with pytest.raises(PermissionDeniedError) as exc_info:
         use_case.execute(jam_id=1, user_id=1)
     assert exc_info.value.details.get("rule_name") == "spotify_connection_required"
+
+
+def _adult_user(user_id: int = 1) -> User:
+    return User(
+        user_id=user_id,
+        email=f"u{user_id}@test.com",
+        password_hash="pw",
+        display_name=f"User {user_id}",
+        age=22,
+        plan_id=1,
+        spotify_premium=True,
+    )
+
+
+def test_get_jam_state_auto_advance_skips_when_not_ready_or_not_elapsed() -> None:
+    from datetime import UTC, datetime, timedelta
+
+    user_repo = MagicMock()
+    user_repo.find_by_id.return_value = _adult_user(1)
+
+    jam_repo = MagicMock()
+    jam_repo.list_queue.return_value = []
+    jam_repo.count_skip_votes.return_value = 0
+
+    track_repo = MagicMock()
+    track_repo.find_by_ids.return_value = {}
+
+    use_case = GetJamStateUseCase(
+        jam_repo=jam_repo, user_repo=user_repo, track_repo=track_repo
+    )
+
+    # current_track_started_at is None -> no advance
+    jam_no_start = Jam(
+        jam_id=10,
+        host_user_id=1,
+        room_name="Jam",
+        is_active=True,
+        current_track_id=50,
+        current_track_started_at=None,
+    )
+    jam_repo.find_by_id.return_value = jam_no_start
+    use_case.execute(jam_id=10, user_id=1)
+    jam_repo.save.assert_not_called()
+
+    # current_track missing -> no advance
+    jam_missing_track = Jam(
+        jam_id=10,
+        host_user_id=1,
+        room_name="Jam",
+        is_active=True,
+        current_track_id=50,
+        current_track_started_at=datetime.now(UTC) - timedelta(seconds=300),
+    )
+    jam_repo.find_by_id.return_value = jam_missing_track
+    track_repo.find_by_id.return_value = None
+    use_case.execute(jam_id=10, user_id=1)
+    jam_repo.save.assert_not_called()
+
+    # naive current_track_started_at, elapsed < duration -> no advance
+    jam_not_elapsed = Jam(
+        jam_id=10,
+        host_user_id=1,
+        room_name="Jam",
+        is_active=True,
+        current_track_id=50,
+        current_track_started_at=(datetime.now(UTC) - timedelta(seconds=10)).replace(
+            tzinfo=None
+        ),
+    )
+    jam_repo.find_by_id.return_value = jam_not_elapsed
+    track_repo.find_by_id.return_value = Track(
+        track_id=50, title="Song", artist="A", duration_seconds=180, genre="Rock"
+    )
+    use_case.execute(jam_id=10, user_id=1)
+    jam_repo.save.assert_not_called()
+
+
+def test_get_jam_state_auto_advance_deactivates_at_max_duration_and_clears_empty_queue() -> (
+    None
+):
+    from datetime import UTC, datetime, timedelta
+
+    user_repo = MagicMock()
+    user_repo.find_by_id.return_value = _adult_user(1)
+
+    track_repo = MagicMock()
+    track_repo.find_by_id.return_value = Track(
+        track_id=50, title="Song", artist="A", duration_seconds=200, genre="Rock"
+    )
+    track_repo.find_by_ids.return_value = {}
+
+    jam_repo = MagicMock()
+    jam_repo.save.side_effect = lambda j: j
+    jam_repo.list_queue.return_value = []
+    jam_repo.count_skip_votes.return_value = 0
+
+    use_case = GetJamStateUseCase(
+        jam_repo=jam_repo, user_repo=user_repo, track_repo=track_repo
+    )
+
+    # Max duration reached -> jam deactivated
+    max_jam = Jam(
+        jam_id=10,
+        host_user_id=1,
+        room_name="Max Jam",
+        is_active=True,
+        current_track_id=50,
+        current_track_started_at=datetime.now(UTC) - timedelta(seconds=250),
+        duration_minutes=5,
+        accumulated_duration_seconds=150,
+    )
+    jam_repo.find_by_id.return_value = max_jam
+    res_max = use_case.execute(jam_id=10, user_id=1)
+    assert res_max.jam.is_active is False
+    assert res_max.jam.current_track_id is None
+    assert res_max.jam.current_track_started_at is None
+    jam_repo.clear_skip_votes.assert_called_with(10, 50)
+
+    # Empty queue -> clears current track while keeping jam active
+    empty_jam = Jam(
+        jam_id=11,
+        host_user_id=1,
+        room_name="Empty Jam",
+        is_active=True,
+        current_track_id=50,
+        current_track_started_at=datetime.now(UTC) - timedelta(seconds=250),
+        duration_minutes=60,
+        accumulated_duration_seconds=0,
+    )
+    jam_repo.find_by_id.return_value = empty_jam
+    res_empty = use_case.execute(jam_id=11, user_id=1)
+    assert res_empty.jam.is_active is True
+    assert res_empty.jam.current_track_id is None
+    assert res_empty.jam.current_track_started_at is None

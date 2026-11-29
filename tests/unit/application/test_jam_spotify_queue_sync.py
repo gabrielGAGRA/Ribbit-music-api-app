@@ -341,3 +341,107 @@ def test_get_jam_state_auto_advances_when_track_duration_elapsed() -> None:
     assert result.current_track == next_track
     assert result.queue == []
     spotify_queue.start_track.assert_called_once_with(host, "spotify:track:next_sp")
+
+
+def test_resolve_track_uri_handles_whitespace_blank_metadata_and_errors() -> None:
+    from types import SimpleNamespace
+
+    from app.application.ports.services.music_service import TrackCatalogPort
+    from app.application.use_cases.jam._spotify_sync import (
+        _resolve_track_uri,
+        _track_spotify_uri,
+    )
+
+    assert _track_spotify_uri(None) is None
+    assert _track_spotify_uri(_track(1, "   ")) is None
+    assert _track_spotify_uri(_track(2, "spotify:track:abc")) == "spotify:track:abc"
+
+    assert _resolve_track_uri(None) is None
+    assert _resolve_track_uri(_track(3, None), track_catalog=None) is None
+
+    blank_track = Track(
+        track_id=4,
+        title="   ",
+        artist="  ",
+        duration_seconds=180,
+        genre="Pop",
+        spotify_id=None,
+    )
+    catalog = MagicMock(spec=TrackCatalogPort)
+    assert _resolve_track_uri(blank_track, track_catalog=catalog) is None
+    catalog.search_tracks.assert_not_called()
+
+    track = _track(5, None)
+    catalog.search_tracks.side_effect = ExternalServiceError(
+        "timeout", service_name="Spotify"
+    )
+    assert _resolve_track_uri(track, track_catalog=catalog) is None
+
+    catalog.search_tracks.side_effect = None
+    catalog.search_tracks.return_value = []
+    assert _resolve_track_uri(track, track_catalog=catalog) is None
+
+    catalog.search_tracks.return_value = [SimpleNamespace(external_id="   ")]
+    assert _resolve_track_uri(track, track_catalog=catalog) is None
+
+    track_repo = MagicMock(spec=TrackRepositoryPort)
+    track_repo.save.side_effect = RuntimeError("db locked")
+    catalog.search_tracks.return_value = [SimpleNamespace(external_id="sp_saved_5")]
+    uri = _resolve_track_uri(track, track_repo=track_repo, track_catalog=catalog)
+    assert uri == "spotify:track:sp_saved_5"
+    track_repo.save.assert_called_once_with(track)
+
+
+def test_run_for_host_skips_when_dependencies_host_or_tokens_missing() -> None:
+    from app.application.use_cases.jam._spotify_sync import _run_for_host
+
+    jam = Jam(jam_id=10, host_user_id=1, room_code="123456", room_name="Pond")
+    action = MagicMock()
+    spotify_queue = MagicMock(spec=SpotifyHostQueuePort)
+    user_repo = MagicMock(spec=UserRepositoryPort)
+
+    _run_for_host(None, user_repo, jam, action)
+    _run_for_host(spotify_queue, None, jam, action)
+
+    user_repo.find_by_id.return_value = None
+    _run_for_host(spotify_queue, user_repo, jam, action)
+
+    user_repo.find_by_id.return_value = _user(1, with_tokens=False)
+    _run_for_host(spotify_queue, user_repo, jam, action)
+
+    action.assert_not_called()
+
+
+def test_sync_enqueue_track_early_returns_and_happy_path() -> None:
+    from app.application.use_cases.jam._spotify_sync import sync_enqueue_track
+
+    host = _user(1, with_tokens=True)
+    jam = Jam(jam_id=10, host_user_id=1, room_code="123456", room_name="Pond")
+    user_repo = MagicMock(spec=UserRepositoryPort)
+    user_repo.find_by_id.return_value = host
+    spotify_queue = MagicMock(spec=SpotifyHostQueuePort)
+
+    sync_enqueue_track(None, user_repo, jam, _track(1, "abc"))
+    sync_enqueue_track(spotify_queue, user_repo, jam, _track(2, None))
+    spotify_queue.enqueue_track.assert_not_called()
+
+    sync_enqueue_track(spotify_queue, user_repo, jam, _track(3, "xyz"))
+    spotify_queue.enqueue_track.assert_called_once_with(host, "spotify:track:xyz")
+
+
+def test_sync_advance_track_early_return_and_skip_to_next_when_no_winner() -> None:
+    from app.application.use_cases.jam._spotify_sync import sync_advance_track
+
+    host = _user(1, with_tokens=True)
+    jam = Jam(jam_id=10, host_user_id=1, room_code="123456", room_name="Pond")
+    user_repo = MagicMock(spec=UserRepositoryPort)
+    user_repo.find_by_id.return_value = host
+    track_repo = MagicMock(spec=TrackRepositoryPort)
+    spotify_queue = MagicMock(spec=SpotifyHostQueuePort)
+
+    sync_advance_track(None, user_repo, jam, track_repo, None)
+    spotify_queue.skip_to_next.assert_not_called()
+
+    sync_advance_track(spotify_queue, user_repo, jam, track_repo, None)
+    spotify_queue.skip_to_next.assert_called_once_with(host)
+    spotify_queue.start_track.assert_not_called()

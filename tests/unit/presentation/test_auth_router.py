@@ -577,3 +577,298 @@ def test_google_oauth_endpoints_via_fastapi_di_when_unconfigured() -> None:
     finally:
         app.state.container.connection.close()
         app.state.container.http_session.close()
+
+
+def test_verify_cookie_payload_rejects_malformed_expired_and_bad_sig() -> None:
+    import base64
+    import time
+
+    from app.presentation.routers.auth import (
+        _sign_cookie_payload,
+        _verify_cookie_payload,
+    )
+
+    secret = "super-secret"
+    assert _verify_cookie_payload(None, secret) is None
+    assert _verify_cookie_payload("nodot", secret) is None
+
+    valid = _sign_cookie_payload({"user_id": 1, "exp": int(time.time()) + 60}, secret)
+    payload_b64, sig = valid.split(".", 1)
+    bad_sig = f"{payload_b64}.{'a' if sig[0] != 'a' else 'b'}{sig[1:]}"
+    assert _verify_cookie_payload(bad_sig, secret) is None
+
+    expired = _sign_cookie_payload({"user_id": 1, "exp": int(time.time()) - 10}, secret)
+    assert _verify_cookie_payload(expired, secret) is None
+
+    # Non-dict JSON payload with valid signature
+    import hashlib
+    import hmac
+
+    list_b64 = base64.urlsafe_b64encode(b"[1,2]").rstrip(b"=").decode("ascii")
+    list_sig = (
+        base64.urlsafe_b64encode(
+            hmac.new(
+                secret.encode("utf-8"), list_b64.encode("ascii"), hashlib.sha256
+            ).digest()
+        )
+        .rstrip(b"=")
+        .decode("ascii")
+    )
+    assert _verify_cookie_payload(f"{list_b64}.{list_sig}", secret) is None
+
+    bad_json_b64 = base64.urlsafe_b64encode(b"{not-json").rstrip(b"=").decode("ascii")
+    bad_json_sig = (
+        base64.urlsafe_b64encode(
+            hmac.new(
+                secret.encode("utf-8"), bad_json_b64.encode("ascii"), hashlib.sha256
+            ).digest()
+        )
+        .rstrip(b"=")
+        .decode("ascii")
+    )
+    assert _verify_cookie_payload(f"{bad_json_b64}.{bad_json_sig}", secret) is None
+
+
+def test_register_missing_user_id_raises_runtime_error() -> None:
+    mock_use_case = MagicMock(spec=RegisterUserUseCase)
+    token_service = MagicMock(spec=TokenServicePort)
+    mock_use_case.execute.return_value = User(
+        user_id=None,
+        email="new@ribbit.com",
+        password_hash="hashed",
+        display_name="New",
+        age=21,
+        plan_id=1,
+    )
+    req = RegisterUserRequest(
+        email="new@ribbit.com",
+        password="test-password",
+        display_name="New",
+        age=21,
+        plan_id=1,
+    )
+
+    with pytest.raises(RuntimeError, match="missing its persisted ID"):
+        register(req=req, use_case=mock_use_case, token_service=token_service)
+
+
+def test_google_authorize_unconfigured_raises_external_service_error() -> None:
+    from fastapi import Response
+
+    from app.config import Settings
+    from app.domain.exceptions import ExternalServiceError
+    from app.presentation.routers.auth import google_authorize
+
+    with pytest.raises(ExternalServiceError, match="not configured"):
+        google_authorize(
+            response=Response(),
+            settings=Settings(secret_key="s"),
+            use_case=None,
+        )
+
+
+def test_google_callback_error_branches() -> None:
+    import time
+
+    from starlette.requests import Request
+
+    from app.application.dtos.auth_dtos import AuthResult
+    from app.application.use_cases.auth import CompleteGoogleOAuthUseCase
+    from app.config import Settings
+    from app.domain.exceptions import (
+        CustomError,
+        EntityNotFoundError,
+        PermissionDeniedError,
+    )
+    from app.presentation.routers.auth import _sign_cookie_payload, google_callback
+
+    settings = Settings(secret_key="cb-secret", google_frontend_redirect_url="/app")
+    empty_req = Request({"type": "http", "headers": []})
+
+    res_missing = google_callback(request=empty_req, settings=settings)
+    assert (
+        res_missing.headers["location"] == "/app?google_auth_error=missing_parameters"
+    )
+
+    res_unconf = google_callback(
+        request=empty_req,
+        settings=settings,
+        code="c",
+        state="s",
+        complete_use_case=None,
+    )
+    assert (
+        res_unconf.headers["location"] == "/app?google_auth_error=oauth_not_configured"
+    )
+
+    mock_uc = MagicMock(spec=CompleteGoogleOAuthUseCase)
+    res_bad_state = google_callback(
+        request=empty_req,
+        settings=settings,
+        code="c",
+        state="s",
+        complete_use_case=mock_uc,
+    )
+    assert res_bad_state.headers["location"] == "/app?google_auth_error=invalid_state"
+
+    valid_state = _sign_cookie_payload(
+        {"state": "s", "code_verifier": "v", "exp": int(time.time()) + 60},
+        "cb-secret",
+    )
+    req_with_cookie = Request(
+        {
+            "type": "http",
+            "headers": [
+                (b"cookie", f"ribbit_google_oauth_state={valid_state}".encode("ascii"))
+            ],
+        }
+    )
+
+    mock_uc.execute.side_effect = EntityNotFoundError("not found")
+    res_nf = google_callback(
+        request=req_with_cookie,
+        settings=settings,
+        code="c",
+        state="s",
+        complete_use_case=mock_uc,
+    )
+    assert res_nf.headers["location"] == "/app?google_auth_error=exchange_failed"
+
+    mock_uc.execute.side_effect = PermissionDeniedError("minor free")
+    res_perm = google_callback(
+        request=req_with_cookie,
+        settings=settings,
+        code="c",
+        state="s",
+        complete_use_case=mock_uc,
+    )
+    assert (
+        res_perm.headers["location"]
+        == "/app?google_auth_error=minor_free_plan_not_allowed"
+    )
+
+    mock_uc.execute.side_effect = CustomError("boom")
+    res_custom = google_callback(
+        request=req_with_cookie,
+        settings=settings,
+        code="c",
+        state="s",
+        complete_use_case=mock_uc,
+    )
+    assert res_custom.headers["location"] == "/app?google_auth_error=exchange_failed"
+
+    mock_uc.execute.side_effect = None
+    mock_uc.execute.return_value = AuthResult(
+        user=User(
+            user_id=None,
+            email="u@r.com",
+            password_hash="h",
+            display_name="U",
+            age=20,
+            plan_id=1,
+        ),
+        access_token="t",
+    )
+    res_no_id = google_callback(
+        request=req_with_cookie,
+        settings=settings,
+        code="c",
+        state="s",
+        complete_use_case=mock_uc,
+    )
+    assert (
+        res_no_id.headers["location"]
+        == "/app?google_auth_error=user_persisted_id_missing"
+    )
+
+
+def test_google_session_401_403_404_branches() -> None:
+    import time
+
+    from fastapi import Response
+    from starlette.requests import Request
+
+    from app.application.ports.repositories.plan_repository import PlanRepositoryPort
+    from app.application.ports.repositories.user_repository import UserRepositoryPort
+    from app.config import Settings
+    from app.domain.models import Plan
+    from app.presentation.routers.auth import _sign_cookie_payload, google_session
+
+    settings = Settings(secret_key="sess-secret")
+    user_repo = MagicMock(spec=UserRepositoryPort)
+    plan_repo = MagicMock(spec=PlanRepositoryPort)
+    token_service = MagicMock(spec=TokenServicePort)
+
+    def _req_with_handoff(payload: dict[str, object]) -> Request:
+        tok = _sign_cookie_payload(payload, "sess-secret")
+        return Request(
+            {
+                "type": "http",
+                "headers": [
+                    (b"cookie", f"ribbit_google_oauth_handoff={tok}".encode("ascii"))
+                ],
+            }
+        )
+
+    # Missing user_id in payload -> 401
+    res_no_uid = google_session(
+        request=_req_with_handoff({"exp": int(time.time()) + 60}),
+        response=Response(),
+        settings=settings,
+        user_repo=user_repo,
+        token_service=token_service,
+        plan_repo=plan_repo,
+    )
+    assert res_no_uid.status_code == 401
+
+    # User not found -> 401
+    user_repo.find_by_id.return_value = None
+    res_missing_user = google_session(
+        request=_req_with_handoff({"user_id": 99, "exp": int(time.time()) + 60}),
+        response=Response(),
+        settings=settings,
+        user_repo=user_repo,
+        token_service=token_service,
+        plan_repo=plan_repo,
+    )
+    assert res_missing_user.status_code == 401
+
+    # Minor on Free plan -> 403
+    user_repo.find_by_id.return_value = User(
+        user_id=7,
+        email="minor@r.com",
+        password_hash="h",
+        display_name="Minor",
+        age=14,
+        plan_id=1,
+    )
+    plan_repo.find_by_id.return_value = Plan(
+        plan_id=1, name="Free", initial_monthly_price=0.0, initial_max_profiles=1
+    )
+    res_minor_free = google_session(
+        request=_req_with_handoff({"user_id": 7, "exp": int(time.time()) + 60}),
+        response=Response(),
+        settings=settings,
+        user_repo=user_repo,
+        token_service=token_service,
+        plan_repo=plan_repo,
+    )
+    assert res_minor_free.status_code == 403
+
+    # registration_required -> 404
+    res_reg_req = google_session(
+        request=_req_with_handoff(
+            {
+                "registration_required": True,
+                "email": "g@r.com",
+                "display_name": "G",
+                "exp": int(time.time()) + 60,
+            }
+        ),
+        response=Response(),
+        settings=settings,
+        user_repo=user_repo,
+        token_service=token_service,
+        plan_repo=plan_repo,
+    )
+    assert res_reg_req.status_code == 404

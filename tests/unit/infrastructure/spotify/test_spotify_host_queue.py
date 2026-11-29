@@ -5,7 +5,7 @@ from unittest.mock import MagicMock
 
 import pytest
 
-from app.domain.exceptions import PermissionDeniedError
+from app.domain.exceptions import ExternalServiceError, PermissionDeniedError
 from app.domain.models.user import User
 from app.infrastructure.adapters.spotify.credentials import SpotifyCredentials
 from app.infrastructure.adapters.spotify.host_queue import SpotifyHostQueueAdapter
@@ -211,3 +211,151 @@ def test_enqueue_track_falls_back_to_available_device_on_404() -> None:
         "uri": "spotify:track:0fFKc3ExiRc2oztY0CiLbT",
         "device_id": "dev-pc-1",
     }
+
+
+def test_build_client_handles_refresh_only_and_none_expiry_and_build_player() -> None:
+    from app.infrastructure.adapters.spotify.player import SpotifyPlayer
+
+    session = MagicMock()
+    session.request.side_effect = [
+        _make_response(
+            200,
+            {
+                "access_token": "acc_from_refresh",
+                "expires_in": 3600,
+                "token_type": "Bearer",
+            },
+        ),
+        _make_response(204),
+        _make_response(204),
+    ]
+    adapter = SpotifyHostQueueAdapter(
+        credentials=SpotifyCredentials(
+            client_id="cid",
+            client_secret="csec",
+            redirect_uri="http://127.0.0.1:4200/callback",
+        ),
+        session=session,
+    )
+
+    refresh_only = _make_owner(access_token=None, refresh_token="ref_only")
+    adapter.skip_to_next(refresh_only)
+    assert session.request.call_args_list[0][0] == (
+        "POST",
+        "https://accounts.spotify.com/api/token",
+    )
+    assert (
+        session.request.call_args_list[1][1]["headers"]["Authorization"]
+        == "Bearer acc_from_refresh"
+    )
+
+    no_expiry_owner = _make_owner(access_token="acc_no_exp", refresh_token="ref_tok")
+    no_expiry_owner.spotify_token_expires_at = None
+    adapter.skip_to_next(no_expiry_owner)
+    assert (
+        session.request.call_args_list[2][1]["headers"]["Authorization"]
+        == "Bearer acc_no_exp"
+    )
+
+    naive_expiry_owner = _make_owner(access_token="acc_naive", refresh_token="ref_tok")
+    naive_expiry_owner.spotify_token_expires_at = datetime.now(UTC).replace(
+        tzinfo=None
+    ) + timedelta(minutes=10)
+    player = adapter._build_player(naive_expiry_owner)
+    assert isinstance(player, SpotifyPlayer)
+
+
+def test_pick_fallback_device_id_covers_invalid_restricted_active_and_non_computer() -> (
+    None
+):
+    adapter = SpotifyHostQueueAdapter(
+        credentials=SpotifyCredentials(
+            client_id="cid",
+            client_secret="csec",
+            redirect_uri="http://127.0.0.1:4200/callback",
+        ),
+        session=MagicMock(),
+    )
+    http = MagicMock()
+
+    http.request.return_value = ["not-a-dict"]
+    assert adapter._pick_fallback_device_id(http) is None
+
+    http.request.return_value = {"devices": "not-a-list"}
+    assert adapter._pick_fallback_device_id(http) is None
+
+    http.request.return_value = {
+        "devices": [
+            "bad-item",
+            {"id": "", "is_restricted": False},
+            {"id": "dev-restricted", "is_restricted": True, "is_active": True},
+        ]
+    }
+    assert adapter._pick_fallback_device_id(http) is None
+
+    http.request.return_value = {
+        "devices": [
+            {
+                "id": "dev-pc",
+                "is_active": False,
+                "is_restricted": False,
+                "type": "Computer",
+            },
+            {
+                "id": "dev-active-speaker",
+                "is_active": True,
+                "is_restricted": False,
+                "type": "Speaker",
+            },
+        ]
+    }
+    assert adapter._pick_fallback_device_id(http) == "dev-active-speaker"
+
+    http.request.return_value = {
+        "devices": [
+            {
+                "id": "dev-phone",
+                "is_active": False,
+                "is_restricted": False,
+                "type": "Smartphone",
+            },
+            {
+                "id": "dev-tv",
+                "is_active": False,
+                "is_restricted": False,
+                "type": "TV",
+            },
+        ]
+    }
+    assert adapter._pick_fallback_device_id(http) == "dev-phone"
+
+
+def test_run_with_device_fallback_reraises_non_404_and_404_without_device() -> None:
+    session = MagicMock()
+    adapter = SpotifyHostQueueAdapter(
+        credentials=SpotifyCredentials(
+            client_id="cid",
+            client_secret="csec",
+            redirect_uri="http://127.0.0.1:4200/callback",
+        ),
+        session=session,
+    )
+    owner = _make_owner(access_token="valid_tok", expires_delta=timedelta(minutes=30))
+
+    session.request.return_value = _make_response(
+        500, {"error": {"status": 500, "message": "Server error"}}
+    )
+    with pytest.raises(ExternalServiceError) as exc_500:
+        adapter.skip_to_next(owner)
+    assert exc_500.value.details.get("status_code") == 500
+    assert session.request.call_count == 1
+
+    session.request.reset_mock()
+    session.request.side_effect = [
+        _make_response(404, {"error": {"status": 404, "message": "No active device"}}),
+        _make_response(200, {"devices": []}),
+    ]
+    with pytest.raises(ExternalServiceError) as exc_404:
+        adapter.skip_to_next(owner)
+    assert exc_404.value.details.get("status_code") == 404
+    assert session.request.call_count == 2
