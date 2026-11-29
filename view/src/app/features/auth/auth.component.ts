@@ -9,7 +9,6 @@ import {
   signal,
 } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
-import { Router } from '@angular/router';
 import type { AuthApiResponse, PlanApiDto } from '@ribbit/shared-types';
 import { AuthApiService } from './auth-api.service';
 import { GoogleIdentityService } from './google-identity.service';
@@ -127,7 +126,6 @@ export class AuthComponent implements OnInit {
   private readonly planService = inject(PlanService);
   private readonly destroyRef = inject(DestroyRef);
   private readonly hostRef = inject<ElementRef<HTMLElement>>(ElementRef, { optional: true });
-  private readonly router = inject(Router, { optional: true });
   private readonly state = inject(RibbitStateService);
 
   protected readonly planOptions = signal<readonly PlanOption[]>(PLAN_OPTIONS);
@@ -513,10 +511,6 @@ export class AuthComponent implements OnInit {
     this.showGoogleFallbackButton.set(false);
     this.state.completeAuthentication(response);
     this.state.notify(`Conectado com Google como ${response.user.display_name}.`);
-  }
-
-  protected openAdminConsole(): void {
-    this.router?.navigate(['/admin']).catch(() => {});
   }
 
   protected updateNameDraft(event: Event): void {

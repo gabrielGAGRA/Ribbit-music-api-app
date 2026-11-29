@@ -1,3 +1,4 @@
+import { HttpClient, HttpParams } from '@angular/common/http';
 import type { OnInit } from '@angular/core';
 import {
   ChangeDetectionStrategy,
@@ -9,9 +10,10 @@ import {
 } from '@angular/core';
 import { Router } from '@angular/router';
 import type { Subscription } from 'rxjs';
-import { finalize } from 'rxjs/operators';
-import type { CommunityReview, Song } from '@ribbit/shared-types';
+import { finalize, map } from 'rxjs/operators';
+import type { CommunityReview, Song, TrackApiDto } from '@ribbit/shared-types';
 import { toApiError } from '../../core/api-error';
+import { mapTrackDtoToSong } from '../../core/api-mappers';
 import { readAuthToken } from '../../core/auth-token.storage';
 import { RibbitStateService } from '../../core/ribbit-state.service';
 import { matchesGenreFilter } from '../../core/genre-catalog';
@@ -19,6 +21,7 @@ import { SongService } from '../../core/song.service';
 import type { ReviewSortOption } from '../../core/song.service';
 import { readInputValue, readSelectValue } from '../../shared/dom-event-values';
 import { IconComponent } from '../../shared/icon.component';
+import { ExploreFilterStateService } from './explore-filter-state.service';
 
 function toSearchSortOption(value: string): 'default' | 'rating_desc' | 'rating_asc' {
   if (value === 'rating_desc' || value === 'rating_asc') {
@@ -67,6 +70,8 @@ function compareReviews(
 })
 export class ExploreComponent implements OnInit {
   protected readonly state = inject(RibbitStateService);
+  protected readonly exploreFilters = inject(ExploreFilterStateService);
+  private readonly http = inject(HttpClient);
   private readonly songService = inject(SongService);
   private readonly router = inject(Router, { optional: true });
 
@@ -87,26 +92,22 @@ export class ExploreComponent implements OnInit {
       : null;
   }
 
-  protected readonly hasActiveSearch = computed<boolean>(() => {
-    const q = this.query().trim();
-    const genre = this.state.searchFilterGenre();
-    const artist = this.state.searchFilterArtist().trim();
-    const year = this.state.searchFilterYear();
-    const startDate = this.state.searchFilterStartDate().trim();
-    const endDate = this.state.searchFilterEndDate().trim();
-    const minRating = this.state.searchFilterMinRating();
-    const sortBy = this.state.searchSortBy();
-    return (
-      q.length > 0 ||
-      genre !== 'Todos' ||
-      artist.length > 0 ||
-      year !== undefined ||
-      startDate.length > 0 ||
-      endDate.length > 0 ||
-      minRating !== null ||
-      sortBy !== 'default'
-    );
-  });
+  protected readonly hasActiveSearch = computed<boolean>(() =>
+    [
+      this.query().trim().length > 0,
+      this.state.searchFilterGenre() !== 'Todos',
+      this.state.searchFilterArtist().trim().length > 0,
+      this.exploreFilters.album().trim().length > 0,
+      this.exploreFilters.country().trim().length > 0,
+      this.exploreFilters.minDuration() !== null,
+      this.exploreFilters.maxDuration() !== null,
+      this.state.searchFilterYear() !== undefined,
+      this.state.searchFilterStartDate().trim().length > 0,
+      this.state.searchFilterEndDate().trim().length > 0,
+      this.state.searchFilterMinRating() !== null,
+      this.state.searchSortBy() !== 'default',
+    ].some(Boolean),
+  );
 
   protected readonly filteredSongs = computed<readonly Song[]>(() => {
     if (!this.hasActiveSearch()) return [];
@@ -120,8 +121,10 @@ export class ExploreComponent implements OnInit {
       .songs()
       .filter(
         (s) =>
+          !s.isDeleted &&
           this.matchesLocalTextFilters(s) &&
           this.matchesLocalDateRange(s) &&
+          this.matchesLocalDuration(s) &&
           (minRating === null || (s.averageRating ?? 0) >= minRating),
       );
     if (sortBy === 'rating_desc') {
@@ -133,20 +136,50 @@ export class ExploreComponent implements OnInit {
     return filtered;
   });
 
+  private matchesSubstring(haystack: string | undefined, needle: string): boolean {
+    const trimmed = needle.toLowerCase().trim();
+    return !trimmed || (haystack ?? '').toLowerCase().includes(trimmed);
+  }
+
   private matchesLocalTextFilters(song: Song): boolean {
-    const query = this.query().toLowerCase().trim();
-    if (
-      query &&
-      !`${song.title} ${song.artist} ${song.genre} ${song.album}`.toLowerCase().includes(query)
-    ) {
-      return false;
-    }
     const genre = this.state.searchFilterGenre();
     if (genre !== 'Todos' && !matchesGenreFilter(song.genre, genre)) {
       return false;
     }
-    const artist = this.state.searchFilterArtist().toLowerCase().trim();
-    return !artist || song.artist.toLowerCase().includes(artist);
+    const searchable = `${song.title} ${song.artist} ${song.genre} ${song.album}`;
+    return (
+      this.matchesSubstring(searchable, this.query()) &&
+      this.matchesSubstring(song.artist, this.state.searchFilterArtist()) &&
+      this.matchesSubstring(song.album, this.exploreFilters.album()) &&
+      this.matchesSubstring(song.country, this.exploreFilters.country())
+    );
+  }
+
+  private parseSongDurationSeconds(song: Song): number | undefined {
+    if (song.durationSeconds !== undefined && Number.isFinite(song.durationSeconds)) {
+      return song.durationSeconds;
+    }
+    const parts = song.time.split(':').map(Number);
+    if (parts.length === 2 && parts.every((n) => Number.isFinite(n))) {
+      return (parts[0] ?? 0) * 60 + (parts[1] ?? 0);
+    }
+    return undefined;
+  }
+
+  private matchesLocalDuration(song: Song): boolean {
+    const minDuration = this.exploreFilters.minDuration();
+    const maxDuration = this.exploreFilters.maxDuration();
+    if (minDuration === null && maxDuration === null) {
+      return true;
+    }
+    const duration = this.parseSongDurationSeconds(song);
+    if (duration === undefined) {
+      return false;
+    }
+    if (minDuration !== null && duration < minDuration) {
+      return false;
+    }
+    return maxDuration === null || duration <= maxDuration;
   }
 
   private matchesLocalDateRange(song: Song): boolean {
@@ -182,6 +215,10 @@ export class ExploreComponent implements OnInit {
       this.query();
       this.state.searchFilterGenre();
       this.state.searchFilterArtist();
+      this.exploreFilters.album();
+      this.exploreFilters.country();
+      this.exploreFilters.minDuration();
+      this.exploreFilters.maxDuration();
       this.state.searchFilterYear();
       this.state.searchFilterStartDate();
       this.state.searchFilterEndDate();
@@ -216,31 +253,39 @@ export class ExploreComponent implements OnInit {
     this.isSearching.set(false);
   }
 
-  private runServerSearch(): void {
-    const q = this.query().trim();
+  private buildSearchParams(): HttpParams {
     const genre = this.state.searchFilterGenre();
-    const artist = this.state.searchFilterArtist().trim();
-    const year = this.state.searchFilterYear();
-    const startYear = this.parseDateYear(this.state.searchFilterStartDate());
-    const endYear = this.parseDateYear(this.state.searchFilterEndDate());
-    const minRating = this.state.searchFilterMinRating();
     const sortBy = this.state.searchSortBy();
+    const entries: readonly [string, string | number | null | undefined][] = [
+      ['query', this.query().trim()],
+      ['genre', genre === 'Todos' ? undefined : genre],
+      ['artist', this.state.searchFilterArtist().trim()],
+      ['album', this.exploreFilters.album().trim()],
+      ['country', this.exploreFilters.country().trim()],
+      ['min_duration', this.exploreFilters.minDuration()],
+      ['max_duration', this.exploreFilters.maxDuration()],
+      ['year', this.state.searchFilterYear()],
+      ['start_year', this.parseDateYear(this.state.searchFilterStartDate())],
+      ['end_year', this.parseDateYear(this.state.searchFilterEndDate())],
+      ['min_rating', this.state.searchFilterMinRating()],
+      ['sort_by', sortBy === 'default' ? undefined : sortBy],
+    ];
+    let params = new HttpParams().set('limit', '30');
+    for (const [key, raw] of entries) {
+      if (raw !== undefined && raw !== null && raw !== '') {
+        params = params.set(key, String(raw));
+      }
+    }
+    return params;
+  }
 
+  private runServerSearch(): void {
+    const params = this.buildSearchParams();
     this.isSearching.set(true);
-    this.activeSearchSub = this.songService
-      .searchSongs({
-        ...(q ? { query: q } : {}),
-        ...(genre !== 'Todos' ? { genre } : {}),
-        ...(artist ? { artist } : {}),
-        ...(year !== undefined ? { year } : {}),
-        ...(startYear !== undefined ? { startYear } : {}),
-        ...(endYear !== undefined ? { endYear } : {}),
-        ...(minRating !== null ? { minRating } : {}),
-        ...(sortBy !== 'default' ? { sortBy } : {}),
-        includeDeleted: true,
-        limit: 30,
-      })
+    this.activeSearchSub = this.http
+      .get<readonly TrackApiDto[]>('/api/tracks/search', { params })
       .pipe(
+        map((dtos) => dtos.map((dto) => mapTrackDtoToSong(dto))),
         finalize(() => {
           this.isSearching.set(false);
         }),
@@ -296,6 +341,20 @@ export class ExploreComponent implements OnInit {
 
   protected clearQuery(): void {
     this.state.clearSearchFilters();
+    this.exploreFilters.clear();
+  }
+
+  protected clearAlbumFilter(): void {
+    this.exploreFilters.album.set('');
+  }
+
+  protected clearCountryFilter(): void {
+    this.exploreFilters.country.set('');
+  }
+
+  protected clearDurationFilter(): void {
+    this.exploreFilters.minDuration.set(null);
+    this.exploreFilters.maxDuration.set(null);
   }
 
   protected clearMinRatingFilter(): void {

@@ -19,6 +19,9 @@ _ADDITIVE_COLUMNS: dict[str, dict[str, str]] = {
         "spotify_refresh_token": "TEXT",
         "spotify_token_expires_at": "TEXT",
     },
+    "tracks": {
+        "album": "TEXT",
+    },
     "playlists": {
         "max_duration_seconds": "INTEGER",
         "deck_filters": "TEXT",
@@ -298,14 +301,6 @@ def seed_database(
             "explicit": 0,
         },
     ]
-
-    conn.execute(
-        "UPDATE tracks SET cover_url = NULL WHERE cover_url LIKE 'https://example.com/%'"
-    )
-    conn.execute(
-        "UPDATE tracks SET itunes_preview_url = NULL "
-        "WHERE itunes_preview_url LIKE 'https://example.com/%'"
-    )
 
     if (
         resolved_settings.environment.lower() != "production"

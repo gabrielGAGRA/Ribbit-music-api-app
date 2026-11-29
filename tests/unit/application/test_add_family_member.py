@@ -657,3 +657,49 @@ def test_add_family_member_rejects_minor_as_primary_account() -> None:
         PermissionDeniedError, match="Minor users cannot manage a Family plan"
     ):
         use_case.execute(primary_user_id=1, dependent_user_id=2)
+
+
+def test_add_family_member_provisioning_missing_birth_date_raises_violation() -> None:
+    primary_user = User(
+        user_id=1,
+        email="primary@test.com",
+        password_hash="hash",
+        display_name="Primary",
+        age=30,
+        plan_id=3,
+    )
+    family_plan = Plan(
+        plan_id=3,
+        name="Família",
+        initial_monthly_price=27.90,
+        initial_max_profiles=4,
+    )
+    user_repo = MagicMock(spec=UserRepositoryPort)
+    user_repo.find_by_id.return_value = primary_user
+    user_repo.find_by_email.return_value = None
+    user_repo.list_dependents.return_value = []
+
+    plan_repo = MagicMock(spec=PlanRepositoryPort)
+    plan_repo.find_by_id.return_value = family_plan
+
+    use_case = AddFamilyMemberUseCase(user_repo=user_repo, plan_repo=plan_repo)
+
+    with pytest.raises(BusinessRuleViolationError, match="Birth date is required"):
+        use_case.execute(
+            primary_user_id=1,
+            email="adult-dep@test.com",
+            password="secretpassword",
+            display_name="Adult Dep",
+            birth_date=None,
+        )
+
+    with pytest.raises(BusinessRuleViolationError, match="Birth date is required"):
+        use_case.execute(
+            primary_user_id=1,
+            email="adult-dep@test.com",
+            password="secretpassword",
+            display_name="Adult Dep",
+            birth_date="   ",
+        )
+
+    user_repo.save.assert_not_called()

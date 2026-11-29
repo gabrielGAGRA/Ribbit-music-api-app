@@ -34,7 +34,7 @@ class FirestoreUsageMetrics:
 
 @dataclass(slots=True, frozen=True, kw_only=True)
 class FirestoreQuotaSummary:
-    """Firestore usage vs free-tier quotas and projected monthly USD cost."""
+    """Firestore usage vs free-tier quotas and projected monthly BRL (R$) cost."""
 
     reads_today: int = 0
     reads_free_limit: int = FIRESTORE_FREE_READS_PER_DAY
@@ -68,7 +68,7 @@ def _quota_percent(used: float, limit: float) -> float:
 def calculate_firestore_content_cost(
     usage: FirestoreUsageMetrics,
 ) -> FirestoreQuotaSummary:
-    """Computes Firestore free-tier utilization % and projected monthly USD cost."""
+    """Computes Firestore free-tier utilization % and projected monthly BRL (R$) cost."""
     reads_today = max(0, usage.reads_today)
     writes_today = max(0, usage.writes_today)
     deletes_today = max(0, usage.deletes_today)
@@ -172,14 +172,16 @@ class SubscriptionAnalyticsService:
             if firestore_usage is not None
             else None
         )
-        content_cost = (
-            quota_summary.monthly_estimated_cost
-            if quota_summary is not None
-            else round(active_tracks_count * content_cost_per_track, 2)
-        )
+        content_cost = round(active_tracks_count * content_cost_per_track, 2)
         total_users = len(users)
+        firestore_overage_cost = (
+            quota_summary.monthly_estimated_cost if quota_summary is not None else 0.0
+        )
         infrastructure_cost = round(
-            infrastructure_fixed_cost + total_users * infrastructure_cost_per_user, 2
+            infrastructure_fixed_cost
+            + total_users * infrastructure_cost_per_user
+            + firestore_overage_cost,
+            2,
         )
         total_costs = round(content_cost + infrastructure_cost, 2)
         estimated_net_revenue = round(gross_revenue - total_costs, 2)

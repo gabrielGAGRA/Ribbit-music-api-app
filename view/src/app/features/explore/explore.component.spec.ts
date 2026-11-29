@@ -6,6 +6,7 @@ import { TestBed } from '@angular/core/testing';
 import { beforeEach, describe, expect, it } from 'vitest';
 import type { Song } from '@ribbit/shared-types';
 import { ExploreComponent } from './explore.component';
+import { ExploreFilterStateService } from './explore-filter-state.service';
 import { authInterceptor } from '../../core/auth.interceptor';
 import { writeAuthToken } from '../../core/auth-token.storage';
 import { RibbitStateService } from '../../core/ribbit-state.service';
@@ -173,7 +174,7 @@ describe('ExploreComponent', () => {
       (r) =>
         r.url === '/api/tracks/search' &&
         r.params.get('query') === 'Bloom' &&
-        r.params.get('include_deleted') === 'true',
+        r.params.get('include_deleted') === null,
     );
     expect(req.request.method).toBe('GET');
     req.flush([
@@ -339,5 +340,102 @@ describe('ExploreComponent', () => {
     expect(component['getVisibleRating'](ratedSong)).toBe('4.5');
     component['fallbackReviewSong'](0);
     component['submitSearch'](new Event('submit'));
+  });
+
+  it('filters locally by album, country, and duration and sends them in server search', () => {
+    const state = TestBed.inject(RibbitStateService);
+    const filters = TestBed.inject(ExploreFilterStateService);
+    state.songs.set([
+      {
+        trackId: 1,
+        title: 'Bloom',
+        artist: 'Odesza',
+        genre: 'Electronic',
+        time: '3:15',
+        durationSeconds: 195,
+        country: 'US',
+        image: 'https://example.com/bloom.jpg',
+        album: 'In Return',
+        year: '2014',
+        match: 95,
+      },
+      {
+        trackId: 2,
+        title: 'Garota de Ipanema',
+        artist: 'Tom Jobim',
+        genre: 'MPB',
+        time: '5:20',
+        durationSeconds: 320,
+        country: 'BR',
+        image: 'https://example.com/tom.jpg',
+        album: 'Getz/Gilberto',
+        year: '1964',
+        match: 92,
+      },
+    ]);
+
+    filters.album.set('Getz');
+    filters.country.set('BR');
+    filters.minDuration.set(300);
+    filters.maxDuration.set(360);
+    expect(component['hasActiveSearch']()).toBe(true);
+    expect(component['filteredSongs']().map((s) => s.title)).toEqual(['Garota de Ipanema']);
+
+    writeAuthToken('jwt-search-token');
+    const httpMock = TestBed.inject(HttpTestingController);
+    component['triggerSearch']();
+
+    const req = httpMock.expectOne(
+      (r) =>
+        r.url === '/api/tracks/search' &&
+        r.params.get('album') === 'Getz' &&
+        r.params.get('country') === 'BR' &&
+        r.params.get('min_duration') === '300' &&
+        r.params.get('max_duration') === '360',
+    );
+    expect(req.request.method).toBe('GET');
+    req.flush([]);
+
+    component['clearAlbumFilter']();
+    component['clearCountryFilter']();
+    component['clearDurationFilter']();
+    expect(filters.album()).toBe('');
+    expect(filters.country()).toBe('');
+    expect(filters.minDuration()).toBeNull();
+    expect(filters.maxDuration()).toBeNull();
+  });
+
+  it('parses string duration when durationSeconds is absent and handles search error fallback', () => {
+    const state = TestBed.inject(RibbitStateService);
+    const filters = TestBed.inject(ExploreFilterStateService);
+    state.songs.set([
+      {
+        trackId: 3,
+        title: 'String Time',
+        artist: 'Artist',
+        genre: 'Pop',
+        time: '2:00',
+        image: '',
+        album: 'Single',
+        year: '2023',
+        match: 80,
+      },
+    ]);
+    filters.minDuration.set(100);
+    filters.maxDuration.set(150);
+    expect(component['filteredSongs']().map((s) => s.title)).toEqual(['String Time']);
+
+    writeAuthToken('jwt-search-token');
+    const httpMock = TestBed.inject(HttpTestingController);
+    component['triggerSearch']();
+    const req = httpMock.expectOne((r) => r.url === '/api/tracks/search');
+    req.flush({ detail: 'Server Error' }, { status: 500, statusText: 'Server Error' });
+    expect(component['isSearching']()).toBe(false);
+    expect(component['filteredSongs']().map((s) => s.title)).toEqual(['String Time']);
+
+    component.ngOnInit();
+    httpMock.match('/api/reviews/feed').forEach((r) => {
+      r.flush([]);
+    });
   });
 });

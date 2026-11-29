@@ -37,6 +37,7 @@ erDiagram
         TEXT spotify_id
         TEXT title
         TEXT artist
+        TEXT album
         INTEGER duration_seconds
         TEXT genre
         TEXT country
@@ -161,6 +162,15 @@ erDiagram
         REAL content_cost_per_track
         REAL infrastructure_fixed_cost
         REAL infrastructure_cost_per_user
+        TEXT updated_at
+    }
+
+    firestore_usage_counters {
+        TEXT metric_date PK
+        INTEGER reads_count
+        INTEGER writes_count
+        INTEGER deletes_count
+        INTEGER egress_bytes
         TEXT updated_at
     }
 

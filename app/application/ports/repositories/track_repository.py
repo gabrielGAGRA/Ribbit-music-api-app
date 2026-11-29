@@ -41,6 +41,8 @@ class TrackRepositoryPort(Protocol):
         genre: str | Sequence[str] | None = None,
         country: str | Sequence[str] | None = None,
         year: int | Sequence[int] | None = None,
+        min_duration_seconds: int | None = None,
+        max_duration_seconds: int | None = None,
         query: str | None = None,
         min_rating: float | None = None,
         sort_by: str | None = None,

@@ -330,13 +330,17 @@ export class FamilyComponent {
       this.errorMessage.set('A senha da conta filha deve ter pelo menos 6 caracteres.');
       return;
     }
+    if (!birthDate) {
+      this.errorMessage.set('Informe a data de nascimento da conta filha.');
+      return;
+    }
 
     this.executeAddRequest(
       {
         display_name: displayName,
         email: email.toLowerCase(),
         password,
-        birth_date: birthDate || undefined,
+        birth_date: birthDate,
       },
       `Conta filha de ${displayName} criada e vinculada ao seu Plano Família!`,
     );

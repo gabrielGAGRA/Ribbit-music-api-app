@@ -237,3 +237,24 @@ def test_order_tracks_by_weighted_preference_favors_favorites_and_filters_restri
     top_10_rock = sum(1 for t in ordered[:10] if t.genre == "Rock")
     assert top_10_rock >= 6
     assert any(t.genre == "Pop" for t in ordered)
+
+
+def test_score_track_for_user_applies_average_rating_multiplier() -> None:
+    import pytest
+
+    from app.domain.services.recommendation import score_track_for_user
+
+    user = _make_user()
+    unrated = _make_track(1, "Rock")
+    high_rated = _make_track(2, "Rock")
+    high_rated.average_rating = 5.0
+    low_rated = _make_track(3, "Rock")
+    low_rated.average_rating = 1.5
+
+    base_score = score_track_for_user(unrated, user)
+    high_score = score_track_for_user(high_rated, user)
+    low_score = score_track_for_user(low_rated, user)
+
+    assert high_score == pytest.approx(base_score * 1.5)
+    assert low_score == pytest.approx(base_score * 0.75)
+    assert high_score > base_score > low_score

@@ -127,8 +127,20 @@ class SearchTracksUseCase:
 
     @staticmethod
     def _matches_search_filters(
-        track: Track, artist_filter: str, title_filter: str
+        track: Track,
+        artist_filter: str,
+        title_filter: str,
+        *,
+        album_filter: str = "",
+        min_duration: int | None = None,
+        max_duration: int | None = None,
     ) -> bool:
+        if album_filter and album_filter not in (track.album or "").lower():
+            return False
+        if min_duration is not None and track.duration_seconds < min_duration:
+            return False
+        if max_duration is not None and track.duration_seconds > max_duration:
+            return False
         if artist_filter:
             return artist_filter in track.artist.lower() and (
                 not title_filter or title_filter in track.title.lower()
@@ -170,7 +182,14 @@ class SearchTracksUseCase:
             if self._is_soft_deleted_catalog_track(ct):
                 continue
             candidate = self._build_track_from_catalog(ct, query_term)
-            if not self._matches_search_filters(candidate, artist_filter, title_filter):
+            if not self._matches_search_filters(
+                candidate,
+                artist_filter,
+                title_filter,
+                album_filter=(command.album or "").strip().lower(),
+                min_duration=command.min_duration,
+                max_duration=command.max_duration,
+            ):
                 continue
             if user.is_track_restricted_for_minor(candidate):
                 continue
@@ -197,15 +216,19 @@ class SearchTracksUseCase:
             if start_y <= end_y:
                 year_filter = list(range(start_y, end_y + 1))
 
+        effective_include_deleted = bool(command.include_deleted and user.is_admin)
         tracks = self.track_repo.find_by_filters(
             artist=command.artist,
             album=command.album,
             genre=command.genre,
+            country=command.country,
             year=year_filter,
+            min_duration_seconds=command.min_duration,
+            max_duration_seconds=command.max_duration,
             query=command.query,
             min_rating=command.min_rating,
             sort_by=command.sort_by,
-            include_deleted=command.include_deleted,
+            include_deleted=effective_include_deleted,
             block_explicit=user.is_minor(),
             excluded_genre_terms=user.restricted_genre_terms(),
             limit=command.limit,
@@ -244,7 +267,8 @@ class SearchTracksUseCase:
         results = [
             track
             for track in tracks
-            if not user.is_track_restricted_for_minor(track)
+            if (effective_include_deleted or not track.is_deleted)
+            and not user.is_track_restricted_for_minor(track)
             and self._matches_search_filters(track, artist_filter, title_filter)
         ]
         if title_filter and command.sort_by is None:

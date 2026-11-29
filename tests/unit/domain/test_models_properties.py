@@ -98,6 +98,12 @@ def test_user_can_use_plan_blocks_minors_on_free_or_unlinked() -> None:
     free_plan = Plan(
         plan_id=1, name="Free", initial_monthly_price=0.0, initial_max_profiles=1
     )
+    individual_plan = Plan(
+        plan_id=2,
+        name="Individual",
+        initial_monthly_price=14.90,
+        initial_max_profiles=1,
+    )
     family_plan = Plan(
         plan_id=3, name="Família", initial_monthly_price=27.90, initial_max_profiles=4
     )
@@ -126,8 +132,10 @@ def test_user_can_use_plan_blocks_minors_on_free_or_unlinked() -> None:
     )
 
     assert minor_free.can_use_plan(free_plan) is False
+    assert minor_free.can_use_plan(individual_plan) is False
     assert minor_free.can_use_plan(family_plan) is False
     assert minor_linked.can_use_plan(free_plan) is False
+    assert minor_linked.can_use_plan(individual_plan) is False
     assert minor_linked.can_use_plan(family_plan) is True
     assert adult_free.can_use_plan(free_plan) is True
 

@@ -516,6 +516,11 @@
     display: block;
     margin-bottom: 4px;
   }
+
+  .plan-breakdown-table td:nth-child(5)::before {
+    content: var(--col-5) ': ';
+    color: var(--muted);
+  }
 }
 
 @media (max-width: 1280px) {

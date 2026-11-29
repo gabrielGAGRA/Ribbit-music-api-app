@@ -2,7 +2,7 @@
 
 from dataclasses import dataclass
 
-from app.domain.exceptions import EntityNotFoundError
+from app.domain.exceptions import BusinessRuleViolationError, EntityNotFoundError
 lazy from app.application.ports.repositories.review_repository import (
     ReviewRepositoryPort,
 )
@@ -20,6 +20,7 @@ class LikeReviewCommentUseCase:
     track_repo: TrackRepositoryPort | None = None
 
     def execute(self, review_id: int, user_id: int) -> ReviewComment:
+        user = None
         if self.user_repo is not None:
             user = self.user_repo.find_by_id(user_id)
             if not user:
@@ -33,6 +34,8 @@ class LikeReviewCommentUseCase:
             track = self.track_repo.find_by_id(review.track_id)
             if not track or track.is_deleted:
                 raise EntityNotFoundError("Track not found or deleted.")
+            if user is not None and user.is_track_restricted_for_minor(track):
+                raise BusinessRuleViolationError("Track is restricted for minor users.")
 
         if self.review_repo.has_user_liked(review_id, user_id):
             return review

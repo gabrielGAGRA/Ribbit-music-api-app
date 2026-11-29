@@ -12,9 +12,12 @@ class SearchTracksCommand:
     artist: str | None = None
     album: str | None = None
     genre: str | None = None
+    country: str | None = None
     year: int | None = None
     start_year: int | None = None
     end_year: int | None = None
+    min_duration: int | None = None
+    max_duration: int | None = None
     query: str | None = None
     min_rating: float | None = None
     sort_by: str | None = None

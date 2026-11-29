@@ -47,6 +47,7 @@ export class PlaylistsComponent {
   protected readonly isExportingSpotify = signal<boolean>(false);
   protected readonly isUploadingCover = signal<boolean>(false);
   protected readonly isSwipeMode = signal<boolean>(false);
+  protected readonly playingTrackKey = signal<string | null>(null);
 
   protected readonly waveformBars = Array.from({ length: 65 });
 
@@ -585,11 +586,27 @@ export class PlaylistsComponent {
     }
   }
 
+  protected isTrackPlaying(song: Song): boolean {
+    return this.player.isPlaying() && this.playingTrackKey() === this.songKey(song);
+  }
+
+  protected toggleTrackPlay(song: Song): void {
+    if (this.isTrackPlaying(song)) {
+      this.player.pause();
+      return;
+    }
+    this.playingTrackKey.set(this.songKey(song));
+    this.state.recordTrackAccess(song, 'playlist');
+    this.player.loadTrack(song.previewUrl);
+    this.player.play();
+  }
+
   protected toggleDeckPlay(song: Song): void {
     if (this.player.isPlaying()) {
       this.player.pause();
       return;
     }
+    this.playingTrackKey.set(this.songKey(song));
     this.state.recordTrackAccess(song, 'playlist');
     this.player.loadTrack(song.previewUrl);
     this.player.play();

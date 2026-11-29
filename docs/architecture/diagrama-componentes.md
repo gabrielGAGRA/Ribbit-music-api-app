@@ -26,8 +26,8 @@ flowchart TB
 
     subgraph Model["MODEL — Domain & Infrastructure (app/)"]
         Domain["Domain Models & Services<br/>(Plan, User, Track, Playlist, Jam,<br/>JamQueueItem, Interaction, ReviewComment,<br/>TrackAccess, PlatformCostSettings,<br/>FamilyPlanService, SubscriptionAnalyticsService,<br/>recommendation)"]
-        SQLiteRepo["SQLite Repositories<br/>(app/infrastructure/repositories/)"]
-        ExtAdapters["External & Security Adapters<br/>(SpotifyAdapter, SpotifyUserProfileAdapter,<br/>ITunesAdapter, GoogleIdpVerifierAdapter,<br/>GoogleOAuthAdapter, GCSTrackCatalogAdapter,<br/>PBKDF2PasswordHasher, HMACTokenService)"]
+        SQLiteRepo["SQLite Repositories<br/>(app/infrastructure/repositories/<br/>incl. FirestoreUsageTracker)"]
+        ExtAdapters["External, Cloud & Security Adapters<br/>(SpotifyAdapter, SpotifyUserProfileAdapter,<br/>ITunesAdapter, GoogleIdpVerifierAdapter,<br/>GoogleOAuthAdapter, GCSTrackCatalogAdapter,<br/>FirestoreRestClient, FirestoreSyncService,<br/>PBKDF2PasswordHasher, HMACTokenService)"]
         UseCases --> Domain
         Ports -.->|implements| SQLiteRepo
         Ports -.->|implements| ExtAdapters
@@ -35,5 +35,6 @@ flowchart TB
 
     SQLiteRepo --> DB[(SQLite 3<br/>local.db)]
     ExtAdapters --> GCS[(GCS / fake-gcs-server<br/>Parquet)]
+    ExtAdapters --> Firestore[(Cloud Firestore<br/>REST v1)]
     ExtAdapters --> ExtAPIs([Spotify / iTunes / Google OAuth])
 ```

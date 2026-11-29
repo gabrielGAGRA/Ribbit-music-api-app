@@ -40,6 +40,9 @@ classDiagram
         +bool is_adult
         +current_age(today: date?) int
         +is_minor() bool
+        +has_premium_access(plan: Plan?) bool
+        +has_family_access(plan: Plan?) bool
+        +can_use_plan(plan: Plan?) bool
         +restricted_genre_terms() tuple~str~
         +can_listen(track: Track) bool
         +is_track_restricted_for_minor(track: Track) bool

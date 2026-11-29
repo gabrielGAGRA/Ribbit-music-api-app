@@ -44,6 +44,11 @@ class UpdateAdminRoleUseCase:
         if not user:
             raise EntityNotFoundError(f"User with ID {effective_target_id} not found.")
 
+        if effective_is_admin and user.is_minor():
+            raise BusinessRuleViolationError(
+                "Minor accounts cannot be promoted to administrator."
+            )
+
         user.is_admin = effective_is_admin
         saved_user = self.user_repo.save(user)
         if self.audit_log_repo is not None:

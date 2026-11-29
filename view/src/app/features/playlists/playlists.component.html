@@ -303,6 +303,16 @@
 
                 <div class="track-item-actions">
                   <button
+                    type="button"
+                    class="icon-button play-track-btn"
+                    [attr.aria-label]="
+                      isTrackPlaying(track) ? 'Pausar ' + track.title : 'Reproduzir ' + track.title
+                    "
+                    (click)="toggleTrackPlay(track)"
+                  >
+                    <app-icon [name]="isTrackPlaying(track) ? 'pause' : 'play'" [size]="15" />
+                  </button>
+                  <button
                     class="icon-button remove-track-btn"
                     [attr.aria-label]="'Remover ' + track.title + ' da playlist'"
                     (click)="removeTrackFromCurrent(i)"

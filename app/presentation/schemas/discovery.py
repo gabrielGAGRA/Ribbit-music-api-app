@@ -56,9 +56,12 @@ class TrackSearchQuery(BaseModel):
     artist: str | None = None
     album: str | None = None
     genre: str | None = None
+    country: str | None = None
     year: int | None = None
     start_year: int | None = None
     end_year: int | None = None
+    min_duration: int | None = Field(default=None, ge=0)
+    max_duration: int | None = Field(default=None, ge=0)
     min_rating: float | None = Field(default=None, ge=1.0, le=5.0)
     sort_by: Literal["rating_desc", "rating_asc"] | None = None
     include_deleted: bool = False

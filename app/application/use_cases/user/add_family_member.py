@@ -90,21 +90,24 @@ class AddFamilyMemberUseCase:
             raise DuplicateEntityError(f"Email {email_clean} is already in use.")
 
         birth_date_str = birth_date.strip() if birth_date else None
-        age = 0
-        if birth_date_str:
-            try:
-                bdate = date.fromisoformat(birth_date_str)
-            except (ValueError, TypeError) as exc:
-                raise BusinessRuleViolationError("Invalid birth date.") from exc
-
-            today = datetime.now(tz=UTC).date()
-            if bdate > today:
-                raise BusinessRuleViolationError("Birth date cannot be in the future.")
-            age = (
-                today.year
-                - bdate.year
-                - ((today.month, today.day) < (bdate.month, bdate.day))
+        if not birth_date_str:
+            raise BusinessRuleViolationError(
+                "Birth date is required when creating a dependent profile."
             )
+
+        try:
+            bdate = date.fromisoformat(birth_date_str)
+        except (ValueError, TypeError) as exc:
+            raise BusinessRuleViolationError("Invalid birth date.") from exc
+
+        today = datetime.now(tz=UTC).date()
+        if bdate > today:
+            raise BusinessRuleViolationError("Birth date cannot be in the future.")
+        age = (
+            today.year
+            - bdate.year
+            - ((today.month, today.day) < (bdate.month, bdate.day))
+        )
 
         if self.password_hasher is not None:
             pw_hash = self.password_hasher.hash_password(password)

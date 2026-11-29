@@ -775,6 +775,48 @@ describe('PlaylistsComponent DOM', () => {
     expect(player.isPlaying()).toBe(false);
   });
 
+  it('plays and pauses saved playlist tracks from the track list row button', () => {
+    const fixture = TestBed.createComponent(PlaylistsComponent);
+    const instance = fixture.componentInstance;
+    const track = {
+      trackId: 55,
+      title: 'Midnight',
+      artist: 'M83',
+      genre: 'Electronic',
+      time: '4:00',
+      image: '',
+      album: 'Hurry Up',
+      year: '2011',
+      match: 95,
+      previewUrl: 'https://example.com/midnight.mp3',
+    };
+    const playlist = {
+      id: '55',
+      playlistId: 55,
+      name: 'Synth',
+      count: 1,
+      duration: '4 min',
+      songs: [track],
+    };
+    state.playlists.set([playlist]);
+    instance['selectedPlaylist'].set(playlist);
+    instance['isSwipeMode'].set(false);
+    fixture.detectChanges();
+
+    const root = fixture.nativeElement as HTMLElement;
+    const playBtn = root.querySelector('.track-row .play-track-btn');
+    expect(playBtn).toBeTruthy();
+
+    instance['toggleTrackPlay'](track);
+    expect(player.isPlaying()).toBe(true);
+    expect(instance['isTrackPlaying'](track)).toBe(true);
+    expect(state.isTrackSeen(55)).toBe(true);
+
+    instance['toggleTrackPlay'](track);
+    expect(player.isPlaying()).toBe(false);
+    expect(instance['isTrackPlaying'](track)).toBe(false);
+  });
+
   it('handles deck card drag lifecycle and opens track details', () => {
     const fixture = TestBed.createComponent(PlaylistsComponent);
     fixture.detectChanges();

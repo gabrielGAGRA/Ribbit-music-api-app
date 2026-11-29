@@ -8,6 +8,7 @@ import { BACKEND_GENRES, MAX_FAVORITE_GENRES, ModalsComponent } from './modals.c
 import { authInterceptor } from '../core/auth.interceptor';
 import { clearAuthStorage, writeAuthToken } from '../core/auth-token.storage';
 import { RibbitStateService } from '../core/ribbit-state.service';
+import { ExploreFilterStateService } from '../features/explore/explore-filter-state.service';
 
 describe('ModalsComponent', () => {
   it('extracts lineup as array of artists, country, description and playlist reference', () => {
@@ -416,6 +417,18 @@ describe('ModalsComponent', () => {
       component['updateSearchArtistDraft']({
         target: { value: '  Queen  ' },
       } as unknown as Event);
+      component['updateSearchAlbumDraft']({
+        target: { value: '  A Night at the Opera  ' },
+      } as unknown as Event);
+      component['updateSearchCountryDraft']({
+        target: { value: '  GB  ' },
+      } as unknown as Event);
+      component['updateSearchMinDurationDraft']({
+        target: { value: '120' },
+      } as unknown as Event);
+      component['updateSearchMaxDurationDraft']({
+        target: { value: '360' },
+      } as unknown as Event);
       component['updateSearchStartDateDraft']({
         target: { value: '2015-01-01' },
       } as unknown as Event);
@@ -427,8 +440,13 @@ describe('ModalsComponent', () => {
       } as unknown as Event);
       component['applyFilters']();
 
+      const exploreFilters = TestBed.inject(ExploreFilterStateService);
       expect(state.searchFilterGenre()).toBe('Rock');
       expect(state.searchFilterArtist()).toBe('Queen');
+      expect(exploreFilters.album()).toBe('A Night at the Opera');
+      expect(exploreFilters.country()).toBe('GB');
+      expect(exploreFilters.minDuration()).toBe(120);
+      expect(exploreFilters.maxDuration()).toBe(360);
       expect(state.searchFilterStartDate()).toBe('2015-01-01');
       expect(state.searchFilterEndDate()).toBe('2020-12-31');
       expect(state.searchFilterMinRating()).toBe(4);
@@ -655,6 +673,20 @@ describe('ModalsComponent', () => {
       expect(state.selectedGenres()).toEqual(['Rock', 'Jazz']);
       clearAuthStorage();
       localStorage.clear();
+    });
+
+    it('displays até 3 Contas Filhas in the family onboarding tutorial topic', () => {
+      TestBed.configureTestingModule({
+        providers: [
+          provideHttpClient(withInterceptors([authInterceptor])),
+          provideHttpClientTesting(),
+        ],
+      });
+      const component = TestBed.runInInjectionContext(() => new ModalsComponent());
+      component['onboardingStep'].set(1);
+      component['tutorialTopic'].set('family');
+      expect(component['ribbySpeech']()).toContain('até 3 Contas Filhas');
+      expect(component['ribbySpeech']()).not.toContain('5 Contas Filhas');
     });
   });
 });

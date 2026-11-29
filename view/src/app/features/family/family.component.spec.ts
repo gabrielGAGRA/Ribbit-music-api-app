@@ -133,6 +133,7 @@ describe('FamilyComponent', () => {
     component['childDisplayName'].set('Lucas');
     component['childEmail'].set('jaexiste@familia.com');
     component['childPassword'].set('Password123!');
+    component['childBirthDate'].set('2010-05-01');
 
     component['submitAddChild']();
 
@@ -524,5 +525,24 @@ describe('FamilyComponent DOM', () => {
     }
     expect(root.querySelector('.family-upgrade-banner')).toBeNull();
     expect(root.querySelector('.parent-crown-badge')?.textContent?.trim()).toBe('ADMIN');
+  });
+
+  it('requires birthDate when creating a new dependent account and omits artist-ban copy', () => {
+    writeAuthToken('parent-jwt');
+    state.currentPlan.set('Família');
+    const mounted = TestBed.createComponent(FamilyComponent).componentInstance;
+    mounted['childDisplayName'].set('Ana Clara');
+    mounted['childEmail'].set('ana@familia.com');
+    mounted['childPassword'].set('secret123');
+    mounted['childBirthDate'].set('');
+
+    mounted['submitAddChild']();
+
+    expect(mounted['errorMessage']()).toContain('data de nascimento');
+    httpMock.expectNone('/api/profile/family/members');
+
+    const template = readFileSync(resolve(__dirname, './family.component.html'), 'utf8');
+    expect(template).toContain('bloquear gêneros por');
+    expect(template).not.toContain('banir gêneros ou artistas');
   });
 });

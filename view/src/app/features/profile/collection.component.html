@@ -48,6 +48,16 @@
         <div class="collection-actions">
           <span class="song-time">{{ item.time }}</span>
           <button
+            type="button"
+            class="icon-button play-track-btn"
+            [attr.aria-label]="
+              isTrackPlaying(item) ? 'Pausar ' + item.title : 'Reproduzir ' + item.title
+            "
+            (click)="toggleTrackPlay(item)"
+          >
+            <app-icon [name]="isTrackPlaying(item) ? 'pause' : 'play'" [size]="15" />
+          </button>
+          <button
             class="icon-button"
             [attr.aria-label]="
               kind() === 'reject' ? 'Dar uma segunda chance' : 'Remover da coleção'

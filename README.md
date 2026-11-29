@@ -22,7 +22,7 @@
 - **Frontend**: Carol, Mateus
 - **Testes**: Carol, Fernando, Gabriel
 
-> **Nota:** Mais detalhes estão disponíveis na aba [Contributions](https://github.com/gabrielGAGRA/Ribbit-music-api-app/graphs/contributors?all=1&selectedMetric=commits) e no [quadro Kanban](https://github.com/users/gabrielGAGRA/projects/3/views/3) do projeto.
+> **Nota:** Mais detalhes estão disponíveis na aba [Contributions](https://github.com/gabrielGAGRA/Laboratorio_Engenharia_Software/graphs/contributors?all=1&selectedMetric=commits) e no [quadro Kanban](https://github.com/users/gabrielGAGRA/projects/3/views/3) do projeto.
 
 ## Sumário
 - [Sobre](#sobre)
@@ -46,8 +46,7 @@
   - [Deploy em Produção (Compute Engine, HTTPS & Automação)](#deploy-em-produção-compute-engine-https--automação)
 - [Protótipos da Interface](#protótipos-da-interface)
 - [Como Executar (Ubuntu 26.04)](#como-executar-ubuntu-2604)
-- [Fluxo de Execução para o Administrador / Avaliador](#fluxo-de-execução-para-o-administrador--avaliador)
-- [Como Visualizar](#como-visualizar)
+- [Fluxo para Administrador](#fluxo-para-administrador)
 - [Testes Automatizados & Qualidade](#testes-automatizados--qualidade)
   - [Integração Contínua (CI/CD)](#integração-contínua-cicd)
 - [Uso de IA](#uso-de-ia)
@@ -70,7 +69,7 @@ O projeto é composto por duas frentes:
 
 #### 1. Onboarding e Preferências
 - Cadastro completo de usuários com validação de dados e autenticação via Google OAuth.
-- Seleção personalizada de gêneros e artistas favoritos para alimentar as recomendações.
+- Seleção personalizada de gêneros favoritos para alimentar as recomendações.
 - Bloqueio de gêneros musicais indesejados, impedindo que faixas associadas exclusivamente a eles apareçam nas Descobertas e Playlists.
 
 #### 2. Descoberta por Swipe
@@ -104,7 +103,7 @@ O projeto é composto por duas frentes:
 - Publicação e exclusão de comentários e avaliações comunitárias (1 a 5 estrelas, com opção de nota sem texto obrigatório) em cada música, exibindo metadados e capa da faixa avaliada.
 
 #### 6. Perfil e Dados
-- Gestão e edição de listas de Curtidas, Amadas, Rejeitadas e Artistas favoritos.
+- Gestão e edição de listas de Curtidas, Amadas, Rejeitadas e Gêneros favoritos.
 - Histórico de acessos persistente diretamente no Perfil (`/profile`), registrando reproduções, visualizações de detalhes, buscas, playlists e jams.
 - Conexão e desconexão de conta do Spotify com suporte a OAuth e PKCE.
 - Dashboard pessoal com artistas principais, gêneros predominantes, entre outras estatísticas.
@@ -197,9 +196,9 @@ As 35 histórias de usuário (HU01–HU35), organizadas em 7 épicos com **Defin
 | Ferramenta | Versão Exata | Finalidade |
 | :--- | :--- | :--- |
 | **Docker Engine & Docker Compose** | `docker.io` `24.x+` / `docker-compose-v2` (`v2.x+`) / `nginx:alpine` | Orquestração local dos containers (`backend`, `frontend` servido via `nginx:alpine` e `gcs-emulator`) |
-| **Pytest** + **pytest-cov** + **coverage** + **Hypothesis** | `9.2.0` / `7.1.0` / `7.17.3` / `6.170.17` | Suíte de testes unitários, propriedade e integração da API do backend (1007 testes, 89.21% de cobertura) |
+| **Pytest** + **pytest-cov** + **coverage** + **Hypothesis** | `9.2.0` / `7.1.0` / `7.17.3` / `6.170.17` | Suíte de testes unitários, propriedade e integração da API do backend (1070 testes, 85.43% de cobertura) |
 | **Playwright** + **ffmpeg** | `1.65.1` (`@playwright/test`) / `ffmpeg` (Ubuntu) | Testes funcionais ponta a ponta no navegador e gravação de vídeos de execução (`npm run record:e2e`) |
-| **Vitest** + **@vitest/coverage-v8** + **JSDOM** | `5.1.2` / `5.1.2` / `26.1.0` | Suíte de testes unitários e cobertura do frontend Angular (300 testes em 45 arquivos, 87.27% de linhas) |
+| **Vitest** + **@vitest/coverage-v8** + **JSDOM** | `5.1.2` / `5.1.2` / `26.1.0` | Suíte de testes unitários e cobertura do frontend Angular (329 testes em 46 arquivos, 87.29% de linhas) |
 | **Ruff** | `0.17.5` | Linter e formatador Python |
 | **Pyrefly** | `1.4.1` | Verificador estático de tipos Python (`preset = "strict"`) |
 | **Oxlint** + **oxlint-tsgolint** + **Oxfmt** | `1.88.0` / `7.0.2004` / `0.73.0` | Linting *type-aware* e formatação TypeScript/HTML/CSS |
@@ -310,14 +309,25 @@ Os protótipos de alta e baixa fidelidade das telas do aplicativo e do fluxo de 
 
 ## Como Executar (Ubuntu 26.04)
 
-### Local com Docker Composer
+Clone o repositório e acesse a pasta do projeto:
+
+```bash
+git clone https://github.com/gabrielGAGRA/Laboratorio_Engenharia_Software.git && cd Laboratorio_Engenharia_Software
+```
+
+### Local com Docker Compose
 
 Instale o Docker Engine e o plugin Docker Compose no Ubuntu 26.04 (caso ainda não possua) e adicione seu usuário ao grupo `docker`:
 ```bash
 sudo apt-get update && sudo apt-get install -y ca-certificates curl git
 sudo apt-get install -y docker.io docker-compose-v2
 sudo systemctl enable --now docker
-sudo usermod -aG docker "$USER" && newgrp docker
+sudo usermod -aG docker "$USER"
+```
+
+Ative o grupo `docker` na sessão atual (ou faça logout/login; `newgrp docker` abre um novo subshell):
+```bash
+newgrp docker
 ```
 
 Com o Docker e o Docker Compose instalados, suba o frontend, o backend (com carga automática de [`database/dump.sql`](database/dump.sql)) e o emulador de armazenamento em nuvem (Google Cloud Storage local) com persistência em volumes e sem precisar de credenciais de nuvem:
@@ -329,6 +339,38 @@ docker compose up --build
 - **Frontend**: [http://localhost:4200](http://localhost:4200)
 - **Backend API**: [http://localhost:8000](http://localhost:8000) (documentação interativa em `/docs`)
 - **Emulador GCS**: [http://localhost:4443](http://localhost:4443)
+
+### Local Nativo (Ubuntu 26.04 sem Docker)
+
+Para executar diretamente no host Ubuntu 26.04 (que traz Python 3.14 por padrão, enquanto o projeto requer Python 3.15), instale `sqlite3`, `uv` (`0.13.1`), Python `3.15` e Node.js `22.x`:
+
+```bash
+sudo apt-get update && sudo apt-get install -y ca-certificates curl git sqlite3
+curl -LsSf https://astral.sh/uv/install.sh | sh
+source ~/.local/bin/env
+
+uv python install 3.15
+uv venv --python 3.15 .venv
+uv sync --frozen
+
+curl -fsSL https://deb.nodesource.com/setup_22.x | sudo -E bash -
+sudo apt-get install -y nodejs
+npm ci
+```
+
+Em seguida, suba o sistema completo (carga do banco SQLite + backend FastAPI em `:8000` + frontend Angular em `:4200` com proxy para a API) usando [`scripts/start_local.sh`](scripts/start_local.sh):
+
+```bash
+./scripts/start_local.sh
+```
+
+> **Nota sobre os scripts de inicialização:**
+> - [`scripts/start_local.sh`](scripts/start_local.sh) provisiona `.venv` automaticamente via `uv` + Python 3.15 (caso ausente), instala dependências Node com `npm ci` (caso `node_modules` não exista), inicializa o SQLite e inicia backend e frontend conectados via proxy.
+> - [`scripts/init_db.py`](scripts/init_db.py) carrega o schema e os dados iniciais de [`database/dump.sql`](database/dump.sql) no SQLite e pode ser executado isoladamente com:
+>   ```bash
+>   source .venv/bin/activate
+>   python -m scripts.init_db
+>   ```
 
 ### Contas de Teste (de `database/dump.sql`)
 - **Administrador**: `admin@ribbit.example.com` / `RibbitLocal2026!`
@@ -424,7 +466,7 @@ A suíte de testes é organizada em quatro frentes independentes:
 | **5. Painel Administrativo, Planos e Moderação** | [`05-admin-console-governance-and-moderation.e2e.ts`](tests/e2e/05-admin-console-governance-and-moderation.e2e.ts) | [`05-admin-console-governance-and-moderation.mp4`](docs/videos/05-admin-console-governance-and-moderation.mp4) |
 
 ### Frontend (TypeScript / Angular)
-- **Executar testes unitários (300 testes em 45 arquivos com Vitest):**
+- **Executar testes unitários (322 testes em 46 arquivos com Vitest; atualizado após suíte final):**
   ```bash
   npm test
   ```

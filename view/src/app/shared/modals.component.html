@@ -309,7 +309,7 @@
           <app-icon name="filter" [size]="28" />
         </span>
         <h2>Filtrar sua busca</h2>
-        <p>Refine os resultados do catálogo por gênero, artista e data.</p>
+        <p>Refine os resultados do catálogo por gênero, artista, álbum, país, duração e data.</p>
         <h3>Gênero</h3>
         <div class="genre-options">
           @for (item of searchGenreOptions; track item) {
@@ -334,6 +334,50 @@
             (input)="updateSearchArtistDraft($event)"
           />
         </label>
+        <div class="date-range-row">
+          <label>
+            Álbum
+            <input
+              name="searchAlbum"
+              placeholder="Ex.: In Return, Abbey Road..."
+              [value]="searchAlbumDraft()"
+              (input)="updateSearchAlbumDraft($event)"
+            />
+          </label>
+          <label>
+            País
+            <input
+              name="searchCountry"
+              placeholder="Ex.: BR, US, GB..."
+              [value]="searchCountryDraft()"
+              (input)="updateSearchCountryDraft($event)"
+            />
+          </label>
+        </div>
+        <div class="date-range-row">
+          <label>
+            Duração Mín. (s)
+            <input
+              name="searchMinDuration"
+              type="number"
+              min="0"
+              placeholder="Ex.: 60"
+              [value]="searchMinDurationDraft() ?? ''"
+              (input)="updateSearchMinDurationDraft($event)"
+            />
+          </label>
+          <label>
+            Duração Máx. (s)
+            <input
+              name="searchMaxDuration"
+              type="number"
+              min="0"
+              placeholder="Ex.: 300"
+              [value]="searchMaxDurationDraft() ?? ''"
+              (input)="updateSearchMaxDurationDraft($event)"
+            />
+          </label>
+        </div>
         <div class="date-range-row">
           <label>
             Data Início

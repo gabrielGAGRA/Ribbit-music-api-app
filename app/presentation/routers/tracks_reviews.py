@@ -61,9 +61,12 @@ def search_tracks(
             artist=query.artist,
             album=query.album,
             genre=query.genre,
+            country=query.country,
             year=query.year,
             start_year=query.start_year,
             end_year=query.end_year,
+            min_duration=query.min_duration,
+            max_duration=query.max_duration,
             min_rating=query.min_rating,
             sort_by=query.sort_by,
             include_deleted=query.include_deleted,
@@ -176,7 +179,8 @@ def get_community_feed(
         Query(),
     ] = "likes",
 ) -> list[ReviewResponse]:
-    if current_user is not None and current_user.is_minor() and track_repo is not None:
+    restrict_explicit = current_user is None or current_user.is_minor()
+    if restrict_explicit and track_repo is not None:
         reviews = use_case.execute(
             days=days, limit=min(100, limit * 5), sort_by=sort_by
         )
@@ -186,7 +190,11 @@ def get_community_feed(
             for r in reviews
             if (track := tracks_by_id.get(r.track_id)) is not None
             and not track.is_deleted
-            and not current_user.is_track_restricted_for_minor(track)
+            and (
+                not track.explicit
+                if current_user is None
+                else not current_user.is_track_restricted_for_minor(track)
+            )
         ][:limit]
         return [ReviewResponse.model_validate(r) for r in filtered]
     reviews = use_case.execute(days=days, limit=limit, sort_by=sort_by)
@@ -235,9 +243,16 @@ def get_track_reviews(
     ] = "recent",
 ) -> list[ReviewResponse]:
     reviews = use_case.execute(track_id=track_id, limit=limit, sort_by=sort_by)
-    if current_user is not None and current_user.is_minor() and track_repo is not None:
+    if (current_user is None or current_user.is_minor()) and track_repo is not None:
         track = track_repo.find_by_id(track_id)
-        if track is not None and current_user.is_track_restricted_for_minor(track):
+        if track is not None and (
+            track.is_deleted
+            or (
+                track.explicit
+                if current_user is None
+                else current_user.is_track_restricted_for_minor(track)
+            )
+        ):
             return []
     return [ReviewResponse.model_validate(r) for r in reviews]
 
