@@ -3,7 +3,7 @@ import { resolve } from 'node:path';
 import { provideHttpClient, withInterceptors } from '@angular/common/http';
 import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
 import { TestBed } from '@angular/core/testing';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Song } from '@ribbit/shared-types';
 import { JamsComponent } from './jams.component';
 import { authInterceptor } from '../../core/auth.interceptor';
@@ -116,6 +116,17 @@ describe('JamsComponent', () => {
 
     component['decideJamCard']('superlike');
     expect(component['jamSuperlikesCount']()).toBe(1);
+  });
+
+  it('unlocks audio for likes but not rejects', () => {
+    const unlockAudio = vi.spyOn(state, 'unlockAudio').mockImplementation(() => {});
+    state.jamDeckSongs.set([makeSong(1, 'Track 1'), makeSong(2, 'Track 2')]);
+
+    component['decideJamCard']('like');
+    expect(unlockAudio).toHaveBeenCalledOnce();
+
+    component['decideJamCard']('reject');
+    expect(unlockAudio).toHaveBeenCalledOnce();
   });
 
   it('should disable browser touch-action on jam swipe card and stack join form on mobile', () => {
@@ -1283,5 +1294,36 @@ describe('JamsComponent', () => {
     const html = readFileSync(resolve(import.meta.dirname, 'jams.component.html'), 'utf8');
     expect(html).toContain('[appWidthPercent]="jamDurationProgressPercent()"');
     expect(html).toContain('role="progressbar"');
+  });
+
+  it('computes remaining playback time and progress from the active track start time', () => {
+    const track = makeSong(12, 'Current Track');
+    const startedAt = new Date(Date.now() - 30_500).toISOString();
+    state.jamState.update((jam) => ({
+      ...jam,
+      currentTrack: track,
+      currentTrackStartedAt: startedAt,
+    }));
+
+    expect(component['currentSong']().trackId).toBe(12);
+    expect(component['currentTrackRemainingSeconds']()).toBe(150);
+    expect(component['currentTrackRemainingLabel']()).toBe('2:30');
+    expect(component['currentTrackProgressPercent']()).toBe(17);
+
+    state.jamState.update((jam) => ({
+      ...jam,
+      currentTrackStartedAt: 'invalid-date',
+    }));
+    expect(component['currentTrackRemainingSeconds']()).toBeNull();
+    expect(component['currentTrackRemainingLabel']()).toBeNull();
+    expect(component['currentTrackProgressPercent']()).toBe(0);
+
+    state.jamState.update((jam) => ({
+      ...jam,
+      currentTrack: undefined,
+      currentTrackStartedAt: null,
+    }));
+    expect(component['currentTrackRemainingSeconds']()).toBeNull();
+    expect(component['currentTrackProgressPercent']()).toBe(0);
   });
 });
