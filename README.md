@@ -466,7 +466,7 @@ A suíte de testes é organizada em quatro frentes independentes:
 | **5. Painel Administrativo, Planos e Moderação** | [`05-admin-console-governance-and-moderation.e2e.ts`](tests/e2e/05-admin-console-governance-and-moderation.e2e.ts) | [`05-admin-console-governance-and-moderation.mp4`](docs/videos/05-admin-console-governance-and-moderation.mp4) |
 
 ### Frontend (TypeScript / Angular)
-- **Executar testes unitários (322 testes em 46 arquivos com Vitest; atualizado após suíte final):**
+- **Executar testes unitários (411 testes em 51 arquivos com Vitest; atualizado após suíte final):**
   ```bash
   npm test
   ```
