@@ -1,4 +1,11 @@
-import { ChangeDetectionStrategy, Component, computed, inject, signal } from '@angular/core';
+import {
+  ChangeDetectionStrategy,
+  Component,
+  DestroyRef,
+  computed,
+  inject,
+  signal,
+} from '@angular/core';
 import type { JamQueueTrack, Song } from '@ribbit/shared-types';
 import { computeSongsDurationSeconds, resolveSongDurationSeconds } from '../../core/api-mappers';
 import { readAuthToken } from '../../core/auth-token.storage';
@@ -18,6 +25,20 @@ import { IconComponent } from '../../shared/icon.component';
 })
 export class JamsComponent {
   protected readonly state = inject(RibbitStateService);
+  private readonly destroyRef = inject(DestroyRef);
+
+  private readonly nowMs = signal<number>(Date.now());
+
+  constructor() {
+    if (typeof window !== 'undefined') {
+      const timerId = setInterval(() => {
+        this.nowMs.set(Date.now());
+      }, 1000);
+      this.destroyRef.onDestroy(() => {
+        clearInterval(timerId);
+      });
+    }
+  }
 
   protected readonly jamView = signal<'swipe' | 'room'>('swipe');
   readonly jamDeckCursor = this.state.jamDeckCursor;
@@ -28,6 +49,37 @@ export class JamsComponent {
   protected readonly currentSong = computed<Song>(
     () => this.state.jamState().currentTrack ?? this.state.currentSong(),
   );
+
+  protected readonly currentTrackRemainingSeconds = computed<number | null>(() => {
+    const jam = this.state.jamState();
+    const track = jam.currentTrack;
+    const startedAt = jam.currentTrackStartedAt;
+    if (!track || !startedAt) return null;
+    const totalSeconds = resolveSongDurationSeconds(track);
+    if (totalSeconds <= 0) return null;
+    const startedMs = Date.parse(startedAt);
+    if (!Number.isFinite(startedMs)) return null;
+    const elapsedSeconds = Math.max(0, (this.nowMs() - startedMs) / 1000);
+    return Math.max(0, Math.ceil(totalSeconds - elapsedSeconds));
+  });
+
+  protected readonly currentTrackRemainingLabel = computed<string | null>(() => {
+    const remaining = this.currentTrackRemainingSeconds();
+    if (remaining === null) return null;
+    const mins = Math.floor(remaining / 60);
+    const secs = String(remaining % 60).padStart(2, '0');
+    return `${mins}:${secs}`;
+  });
+
+  protected readonly currentTrackProgressPercent = computed<number>(() => {
+    const remaining = this.currentTrackRemainingSeconds();
+    const track = this.state.jamState().currentTrack;
+    if (remaining === null || !track) return 0;
+    const totalSeconds = resolveSongDurationSeconds(track);
+    if (totalSeconds <= 0) return 0;
+    const elapsed = Math.max(0, totalSeconds - remaining);
+    return Math.min(100, Math.max(0, Math.round((elapsed / totalSeconds) * 100)));
+  });
 
   readonly currentJamDeckSong = this.state.currentJamDeckSong;
 
@@ -213,6 +265,10 @@ export class JamsComponent {
     if (!song) return;
     if (action === 'superlike' && !this.state.tryConsumeJamSuperlike()) {
       return;
+    }
+
+    if (action !== 'reject') {
+      this.state.unlockAudio();
     }
 
     const hasAuthJam = this.state.jamState().jamId !== undefined && Boolean(readAuthToken());

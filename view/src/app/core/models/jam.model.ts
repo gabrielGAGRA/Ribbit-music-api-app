@@ -20,6 +20,7 @@ export interface JamState {
   readonly superlikesCount?: number;
   readonly superlikesLimit?: number;
   readonly currentTrack?: Song;
+  readonly currentTrackStartedAt?: string | null;
   readonly queueItems?: readonly JamQueueTrack[];
   readonly deckSource?: 'livre' | 'curtidas' | 'playlist';
   readonly sourcePlaylistId?: number | null;
@@ -48,6 +49,7 @@ export interface JamApiDto {
   readonly room_code: string;
   readonly is_active: boolean;
   readonly current_track_id?: number | null;
+  readonly current_track_started_at?: string | null;
   readonly duration_minutes: number;
   readonly max_superlikes: number;
   readonly superlikes_used: number;

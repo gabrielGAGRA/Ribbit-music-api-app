@@ -228,8 +228,27 @@
           @if (state.isTrackSeen(currentSong().trackId)) {
             <span class="seen-badge"><app-icon name="check" [size]="12" /> Ouvido</span>
           }
-          <span class="song-time">{{ currentSong().time }}</span>
+          <div class="now-playing-times">
+            <span class="song-time">{{ currentSong().time }}</span>
+            @if (currentTrackRemainingLabel(); as remainingLabel) {
+              <span class="track-remaining-label" aria-label="Tempo restante da música">
+                restam {{ remainingLabel }}
+              </span>
+            }
+          </div>
         </div>
+        @if (currentTrackRemainingLabel() !== null) {
+          <div
+            class="track-remaining-bar"
+            role="progressbar"
+            aria-label="Progresso da faixa atual na Jam"
+            aria-valuemin="0"
+            aria-valuemax="100"
+            [attr.aria-valuenow]="currentTrackProgressPercent()"
+          >
+            <i [appWidthPercent]="currentTrackProgressPercent()"></i>
+          </div>
+        }
 
         <div class="jam-votes">
           <button class="outline-button" (click)="voteSkip()">

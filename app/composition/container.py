@@ -114,6 +114,7 @@ from app.application.use_cases.user import (
     CancelSubscriptionPlanUseCase,
     ChangeSubscriptionPlanUseCase,
     ChangeTrackInteractionUseCase,
+    DeleteTrackInteractionUseCase,
     DeleteUserAccountUseCase,
     GetAnnualListeningStatsUseCase,
     GetPreferredThemeUseCase,
@@ -254,6 +255,7 @@ class Container:
     list_user_interactions_use_case: ListUserInteractionsUseCase
     list_user_access_history_use_case: ListUserAccessHistoryUseCase
     change_track_interaction_use_case: ChangeTrackInteractionUseCase
+    delete_track_interaction_use_case: DeleteTrackInteractionUseCase
     get_annual_listening_stats_use_case: GetAnnualListeningStatsUseCase
     link_spotify_account_use_case: LinkSpotifyAccountUseCase
     # Spotify
@@ -760,6 +762,9 @@ def build_container(
         ),
         change_track_interaction_use_case=ChangeTrackInteractionUseCase(
             user_repo, plan_repo, interaction_repo, track_repo=track_repo
+        ),
+        delete_track_interaction_use_case=DeleteTrackInteractionUseCase(
+            user_repo, plan_repo, interaction_repo
         ),
         get_annual_listening_stats_use_case=GetAnnualListeningStatsUseCase(
             user_repo, plan_repo, user_stats_repo

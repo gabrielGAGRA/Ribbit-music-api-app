@@ -146,5 +146,17 @@ class SQLiteInteractionRepository(InteractionRepositoryPort):
                 )
         return interaction
 
+    def delete_by_user_and_track(self, user_id: int, track_id: int) -> bool:
+        self._pull_deltas()
+        with transaction(self.conn) as cursor:
+            cursor.execute(
+                "DELETE FROM interactions WHERE user_id = ? AND track_id = ?",
+                (user_id, track_id),
+            )
+            deleted = cursor.rowcount > 0
+            if deleted and self._sync is not None:
+                self._sync.push_interaction(user_id, track_id, is_deleted=True)
+        return deleted
+
 
 __all__ = ["SQLiteInteractionRepository"]

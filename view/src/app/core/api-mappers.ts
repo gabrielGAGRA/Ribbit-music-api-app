@@ -438,6 +438,9 @@ export function mapJamStateDto(options: {
     deckSource:
       jam.deck_source === 'curtidas' || jam.deck_source === 'playlist' ? jam.deck_source : 'livre',
     ...(jam.source_playlist_id != null ? { sourcePlaylistId: jam.source_playlist_id } : {}),
+    ...(jam.current_track_started_at !== undefined
+      ? { currentTrackStartedAt: jam.current_track_started_at }
+      : {}),
     ...(currentTrack ? { currentTrack } : {}),
     queueItems,
   };

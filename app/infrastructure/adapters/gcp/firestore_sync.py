@@ -2066,6 +2066,14 @@ class FirestoreSyncService:
                 "updated_at": str(row["accessed_at"]),
             },
         )
+        with self.conn:
+            self.conn.execute(
+                """
+                INSERT OR IGNORE INTO _firestore_imported_rows (collection, doc_id, local_id)
+                VALUES ('track_accesses', ?, ?)
+                """,
+                (doc_id, access_id),
+            )
 
     def _push_platform_cost_settings(self) -> None:
         row = self.conn.execute(
@@ -3230,6 +3238,24 @@ class FirestoreSyncService:
         track_id = self._ensure_local_track(cursor, doc)
         if user_id is None or track_id is None:
             return
+        source = str(doc.get("source") or "")
+        accessed_at = str(doc.get("accessed_at") or _utc_now_iso())
+        existing = cursor.execute(
+            """
+            SELECT access_id FROM track_accesses
+            WHERE user_id = ? AND track_id = ? AND source = ? AND accessed_at = ?
+            """,
+            (user_id, track_id, source, accessed_at),
+        ).fetchone()
+        if existing is not None:
+            cursor.execute(
+                """
+                INSERT OR IGNORE INTO _firestore_imported_rows (collection, doc_id, local_id)
+                VALUES ('track_accesses', ?, ?)
+                """,
+                (doc_id, int(existing["access_id"])),
+            )
+            return
         cursor.execute(
             """
             INSERT INTO track_accesses (user_id, track_id, source, accessed_at)
@@ -3238,8 +3264,8 @@ class FirestoreSyncService:
             (
                 user_id,
                 track_id,
-                str(doc.get("source") or ""),
-                str(doc.get("accessed_at") or _utc_now_iso()),
+                source,
+                accessed_at,
             ),
         )
         local_id = cursor.lastrowid
