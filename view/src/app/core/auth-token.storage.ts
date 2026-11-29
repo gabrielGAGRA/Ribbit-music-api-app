@@ -67,8 +67,8 @@ function isUserApiDto(value: unknown): value is UserApiDto {
   if (typeof value !== 'object' || value === null) return false;
   return (
     isUserIdentity(value) &&
-    'role' in value &&
-    typeof value.role === 'string' &&
+    'is_admin' in value &&
+    typeof value.is_admin === 'boolean' &&
     'plan_id' in value &&
     typeof value.plan_id === 'number'
   );

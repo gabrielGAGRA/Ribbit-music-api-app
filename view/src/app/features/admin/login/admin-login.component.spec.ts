@@ -79,4 +79,24 @@ describe('AdminLoginComponent', () => {
 
     component['returnToListenerApp']();
   });
+
+  it('evaluates fallback validation flags only after fields are blurred', () => {
+    component['emailDraft'].set('invalid-email');
+    component['passwordDraft'].set('123');
+
+    expect(component['isEmailFallbackInvalid']()).toBe(false);
+    expect(component['isPasswordFallbackInvalid']()).toBe(false);
+
+    component['markEmailBlurred']();
+    component['markPasswordBlurred']();
+
+    expect(component['isEmailFallbackInvalid']()).toBe(true);
+    expect(component['isPasswordFallbackInvalid']()).toBe(true);
+
+    component['emailDraft'].set('admin@ribbit.app');
+    component['passwordDraft'].set('123456');
+
+    expect(component['isEmailFallbackInvalid']()).toBe(false);
+    expect(component['isPasswordFallbackInvalid']()).toBe(false);
+  });
 });

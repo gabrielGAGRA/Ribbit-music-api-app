@@ -217,3 +217,55 @@ def test_ingest_tracks_updates_unknown_genre_and_retains_known_genre(
     track_after = repo.find_by_spotify_id("spot-u")
     assert track_after is not None
     assert track_after.genre == "Synthwave"
+
+
+def test_ingest_tracks_batch_fast_path_uses_iter_track_batches_and_bulk_upsert() -> (
+    None
+):
+    batch_1 = [
+        CatalogSourceTrack(
+            title="Batch Song 1",
+            artist="Artist 1",
+            duration_seconds=190,
+            genre=None,
+            spotify_id="sp-b1",
+            explicit=True,
+        ),
+    ]
+    batch_2 = [
+        CatalogSourceTrack(
+            title="Batch Song 2",
+            artist="Artist 2",
+            duration_seconds=210,
+            genre="Jazz",
+            spotify_id="sp-b2",
+        ),
+        CatalogSourceTrack(
+            title="Batch Song 3",
+            artist="Artist 3",
+            duration_seconds=220,
+            genre="Pop",
+            spotify_id="sp-b3",
+        ),
+    ]
+
+    catalog_port = MagicMock()
+    catalog_port.iter_track_batches.return_value = iter([batch_1, batch_2])
+
+    track_repo = MagicMock()
+    track_repo.bulk_upsert_tracks.side_effect = [(1, 0), (1, 1)]
+
+    use_case = IngestTracksFromCatalogUseCase(
+        track_repo=track_repo,
+        catalog_file_port=catalog_port,
+    )
+    result = use_case.execute()
+
+    assert result.total_processed == 3
+    assert result.inserted == 2
+    assert result.updated == 1
+    assert track_repo.bulk_upsert_tracks.call_count == 2
+    first_call_tracks = track_repo.bulk_upsert_tracks.call_args_list[0].args[0]
+    assert first_call_tracks[0].genre == "Unknown"
+    assert first_call_tracks[0].explicit is True
+    catalog_port.fetch_tracks.assert_not_called()

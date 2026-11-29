@@ -12,7 +12,7 @@ from app.application.ports.repositories.playlist_repository import (
 from app.application.ports.repositories.track_repository import TrackRepositoryPort
 from app.application.ports.repositories.user_repository import UserRepositoryPort
 from app.application.use_cases.jam.get_jam_deck import GetJamDeckUseCase
-from app.domain.exceptions import PermissionDeniedError
+from app.domain.exceptions import EntityNotFoundError, PermissionDeniedError
 from app.domain.models import (
     Interaction,
     InteractionAction,
@@ -569,3 +569,149 @@ def test_get_jam_deck_requires_spotify_premium() -> None:
     with pytest.raises(PermissionDeniedError) as exc_info:
         use_case.execute(jam_id=10, user_id=1)
     assert exc_info.value.details.get("rule_name") == "spotify_connection_required"
+
+
+def _adult_user(user_id: int = 1) -> User:
+    return User(
+        user_id=user_id,
+        email=f"u{user_id}@ribbit.com",
+        password_hash="pw",
+        display_name=f"User {user_id}",
+        age=25,
+        plan_id=1,
+        spotify_premium=True,
+    )
+
+
+def test_get_jam_deck_positional_args_and_missing_user_or_jam_errors() -> None:
+    user_repo = MagicMock(spec=UserRepositoryPort)
+    jam_repo = MagicMock(spec=JamRepositoryPort)
+    track_repo = MagicMock(spec=TrackRepositoryPort)
+    use_case = GetJamDeckUseCase(
+        jam_repo=jam_repo, user_repo=user_repo, track_repo=track_repo
+    )
+
+    with pytest.raises(ValueError, match="jam_id must be provided"):
+        use_case.execute()
+
+    with pytest.raises(ValueError, match="user_id must be provided"):
+        use_case.execute(10)
+
+    with pytest.raises(ValueError, match="user_id must be provided"):
+        use_case.execute(jam_id=10)
+
+    user_repo.find_by_id.return_value = None
+    with pytest.raises(EntityNotFoundError, match="User with ID 1 not found"):
+        use_case.execute(10, user_id=1)
+
+    user_repo.find_by_id.return_value = _adult_user(1)
+    jam_repo.find_by_id.return_value = None
+    with pytest.raises(EntityNotFoundError, match="Jam room not found or inactive"):
+        use_case.execute(10, user_id=1)
+
+    jam_repo.find_by_id.return_value = Jam(
+        jam_id=10, host_user_id=1, room_name="Party", is_active=False
+    )
+    with pytest.raises(EntityNotFoundError, match="Jam room not found or inactive"):
+        use_case.execute(10, user_id=1)
+
+
+def test_get_jam_deck_playlist_missing_likes_empty_and_cursor_filtering() -> None:
+    user = _adult_user(1)
+    user_repo = MagicMock(spec=UserRepositoryPort)
+    user_repo.find_by_id.return_value = user
+
+    jam_repo = MagicMock(spec=JamRepositoryPort)
+    jam_repo.is_participant.return_value = True
+    jam_repo.list_queue.return_value = []
+
+    playlist_repo = MagicMock(spec=PlaylistRepositoryPort)
+    playlist_repo.find_by_id.return_value = None
+
+    interaction_repo = MagicMock()
+    interaction_repo.list_by_user.return_value = []
+
+    track_repo = MagicMock(spec=TrackRepositoryPort)
+    track_repo.find_by_ids.return_value = {}
+
+    use_case = GetJamDeckUseCase(
+        jam_repo=jam_repo,
+        user_repo=user_repo,
+        track_repo=track_repo,
+        playlist_repo=playlist_repo,
+        interaction_repo=interaction_repo,
+    )
+
+    # Missing playlist returns empty
+    jam_repo.find_by_id.return_value = Jam(
+        jam_id=10,
+        host_user_id=1,
+        room_name="Party",
+        is_active=True,
+        deck_source="playlist",
+        source_playlist_id=99,
+    )
+    assert use_case.execute(jam_id=10, user_id=1).items == []
+
+    # Empty likes returns empty
+    jam_repo.find_by_id.return_value = Jam(
+        jam_id=10,
+        host_user_id=1,
+        room_name="Party",
+        is_active=True,
+        deck_source="likes",
+    )
+    assert use_case.execute(jam_id=10, user_id=1).items == []
+
+    # Non-free source cursor filtering sorts and excludes <= cursor
+    t1 = Track(track_id=5, title="A", artist="Art", duration_seconds=180, genre="Rock")
+    t2 = Track(track_id=10, title="B", artist="Art", duration_seconds=180, genre="Rock")
+    t3 = Track(track_id=15, title="C", artist="Art", duration_seconds=180, genre="Rock")
+    playlist_repo.find_by_id.return_value = Playlist(
+        playlist_id=99, user_id=1, name="PL", initial_tracks=[t3, t1, t2]
+    )
+    jam_repo.find_by_id.return_value = Jam(
+        jam_id=10,
+        host_user_id=1,
+        room_name="Party",
+        is_active=True,
+        deck_source="playlist",
+        source_playlist_id=99,
+    )
+    res = use_case.execute(jam_id=10, user_id=1, cursor_id=5)
+    assert [t.track_id for t in res.items] == [10, 15]
+
+
+def test_get_jam_deck_free_cursor_fallback_when_cursor_track_missing() -> None:
+    user = _adult_user(1)
+    user_repo = MagicMock(spec=UserRepositoryPort)
+    user_repo.find_by_id.return_value = user
+
+    jam = Jam(
+        jam_id=10,
+        host_user_id=1,
+        room_name="Party",
+        is_active=True,
+        deck_source="free",
+    )
+    jam_repo = MagicMock(spec=JamRepositoryPort)
+    jam_repo.find_by_id.return_value = jam
+    jam_repo.is_participant.return_value = True
+    jam_repo.list_queue.return_value = []
+
+    t_low = Track(
+        track_id=3, title="Low", artist="Art", duration_seconds=180, genre="Pop"
+    )
+    t_high = Track(
+        track_id=12, title="High", artist="Art", duration_seconds=180, genre="Pop"
+    )
+    track_repo = MagicMock(spec=TrackRepositoryPort)
+    track_repo.list_active.return_value = [t_low, t_high]
+    track_repo.find_by_id.return_value = None
+    track_repo.find_by_ids.return_value = {}
+
+    use_case = GetJamDeckUseCase(
+        jam_repo=jam_repo, user_repo=user_repo, track_repo=track_repo
+    )
+    res = use_case.execute(jam_id=10, user_id=1, cursor_id=5)
+    assert [t.track_id for t in res.items] == [12]

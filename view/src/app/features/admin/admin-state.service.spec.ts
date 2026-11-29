@@ -1,7 +1,7 @@
 ﻿import { provideHttpClient } from '@angular/common/http';
 import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
 import { TestBed } from '@angular/core/testing';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { AuthSessionNotifier } from '../../core/auth-session.notifier';
 import { readAdminAuthToken, writeAdminAuthToken } from '../../core/auth-token.storage';
 import { AdminDomainError } from './admin-domain-error';
@@ -694,5 +694,327 @@ describe('AdminStateService', () => {
 
     service.logoutAdmin();
     expect(service.isAuthenticated()).toBe(false);
+  });
+
+  it('restores camelCase sessions and rejects invalid legacy or malformed JSON sessions', () => {
+    writeAdminAuthToken('valid-token');
+    localStorage.setItem(
+      'ribbit-admin-session',
+      JSON.stringify({
+        userId: 7,
+        email: 'camel@ribbit.app',
+        displayName: 'Camel Admin',
+        isAdmin: true,
+      }),
+    );
+    TestBed.resetTestingModule();
+    TestBed.configureTestingModule({
+      providers: [provideHttpClient(), provideHttpClientTesting()],
+    });
+    const camelService = TestBed.inject(AdminStateService);
+    expect(camelService.isAuthenticated()).toBe(true);
+    expect(camelService.currentAdmin()?.userId).toBe(7);
+    camelService.ngOnDestroy();
+
+    localStorage.setItem(
+      'ribbit-admin-session',
+      JSON.stringify({
+        user_id: 7,
+        email: 'legacy@ribbit.app',
+        display_name: 'Legacy',
+        is_admin: false,
+      }),
+    );
+    TestBed.resetTestingModule();
+    TestBed.configureTestingModule({
+      providers: [provideHttpClient(), provideHttpClientTesting()],
+    });
+    const invalidLegacyService = TestBed.inject(AdminStateService);
+    expect(invalidLegacyService.isAuthenticated()).toBe(false);
+    invalidLegacyService.ngOnDestroy();
+
+    localStorage.setItem('ribbit-admin-session', '{broken-json');
+    TestBed.resetTestingModule();
+    TestBed.configureTestingModule({
+      providers: [provideHttpClient(), provideHttpClientTesting()],
+    });
+    const malformedService = TestBed.inject(AdminStateService);
+    expect(malformedService.isAuthenticated()).toBe(false);
+    malformedService.ngOnDestroy();
+  });
+
+  it('rejects non-admin login responses and maps 403/409 errors to AdminDomainError', () => {
+    let nonAdminErr: unknown;
+    service.loginAdmin('user@ribbit.app', 'secret123').subscribe({
+      error: (err: unknown) => {
+        nonAdminErr = err;
+      },
+    });
+    httpMock.expectOne('/api/admin/login').flush({
+      access_token: 'user-jwt',
+      token_type: 'bearer',
+      user: {
+        user_id: 2,
+        email: 'user@ribbit.app',
+        display_name: 'Listener',
+        age: 22,
+        plan_id: 1,
+        is_admin: false,
+      },
+    });
+    expect(nonAdminErr).toBeInstanceOf(AdminDomainError);
+    expect((nonAdminErr as AdminDomainError).code).toBe('FORBIDDEN');
+
+    let forbiddenErr: unknown;
+    service.loginAdmin('user@ribbit.app', 'secret123').subscribe({
+      error: (err: unknown) => {
+        forbiddenErr = err;
+      },
+    });
+    httpMock
+      .expectOne('/api/admin/login')
+      .flush({ detail: 'Forbidden' }, { status: 403, statusText: 'Forbidden' });
+    expect(forbiddenErr).toBeInstanceOf(AdminDomainError);
+    expect((forbiddenErr as AdminDomainError).code).toBe('FORBIDDEN');
+
+    let conflictErr: unknown;
+    service
+      .registerAdministrator({
+        email: 'dup@ribbit.app',
+        password: 'password123',
+        display_name: 'Dup Admin',
+        age: 30,
+      })
+      .subscribe({
+        error: (err: unknown) => {
+          conflictErr = err;
+        },
+      });
+    httpMock
+      .expectOne('/api/admin/administrators')
+      .flush({ detail: 'Conflict' }, { status: 409, statusText: 'Conflict' });
+    expect(conflictErr).toBeInstanceOf(AdminDomainError);
+    expect((conflictErr as AdminDomainError).code).toBe('DUPLICATE');
+  });
+
+  it('validates administrator, plan, genre, and platform cost inputs on the client', () => {
+    const captureError = (
+      obs: ReturnType<AdminStateService['updateTrackGenre']>,
+    ): AdminDomainError => {
+      let captured: unknown;
+      obs.subscribe({
+        error: (err: unknown) => {
+          captured = err;
+        },
+      });
+      expect(captured).toBeInstanceOf(AdminDomainError);
+      return captured as AdminDomainError;
+    };
+
+    let regErr: unknown;
+    service
+      .registerAdministrator({ email: 'bad', password: 'password123', display_name: 'Ab', age: 25 })
+      .subscribe({ error: (err: unknown) => (regErr = err) });
+    expect((regErr as AdminDomainError).message).toContain('e-mail válido');
+
+    service
+      .registerAdministrator({
+        email: 'ok@ribbit.app',
+        password: 'password123',
+        display_name: 'A',
+        age: 25,
+      })
+      .subscribe({ error: (err: unknown) => (regErr = err) });
+    expect((regErr as AdminDomainError).message).toContain('entre 2 e 50');
+
+    service
+      .registerAdministrator({
+        email: 'ok@ribbit.app',
+        password: '123',
+        display_name: 'Valid Name',
+        age: 25,
+      })
+      .subscribe({ error: (err: unknown) => (regErr = err) });
+    expect((regErr as AdminDomainError).message).toContain('ao menos 6 caracteres');
+
+    service
+      .registerAdministrator({
+        email: 'ok@ribbit.app',
+        password: 'password123',
+        display_name: 'Valid Name',
+        age: 17,
+      })
+      .subscribe({ error: (err: unknown) => (regErr = err) });
+    expect((regErr as AdminDomainError).message).toContain('18 anos');
+
+    service.hydrateFromBackend();
+    flushHydration();
+
+    let planErr: unknown;
+    service.updatePlan(999, { new_name: 'Ghost' }).subscribe({
+      error: (err: unknown) => (planErr = err),
+    });
+    expect((planErr as AdminDomainError).code).toBe('NOT_FOUND');
+
+    service.updatePlan(2, { new_name: '   ' }).subscribe({
+      error: (err: unknown) => (planErr = err),
+    });
+    expect((planErr as AdminDomainError).message).toContain('obrigatório');
+
+    service.updatePlan(2, { new_name: 'Família' }).subscribe({
+      error: (err: unknown) => (planErr = err),
+    });
+    expect((planErr as AdminDomainError).code).toBe('DUPLICATE');
+
+    service.updatePlan(2, { new_price: -5 }).subscribe({
+      error: (err: unknown) => (planErr = err),
+    });
+    expect((planErr as AdminDomainError).message).toContain('negativo');
+
+    service.updatePlan(2, { max_profiles: 0 }).subscribe({
+      error: (err: unknown) => (planErr = err),
+    });
+    expect((planErr as AdminDomainError).message).toContain('pelo menos 1');
+
+    expect(captureError(service.updateTrackGenre(500, '   ')).message).toContain('obrigatório');
+
+    let costErr: unknown;
+    service
+      .updatePlatformCosts({
+        content_cost_per_track: -1,
+        infrastructure_fixed_cost: 0,
+        infrastructure_cost_per_user: 0,
+      })
+      .subscribe({ error: (err: unknown) => (costErr = err) });
+    expect((costErr as AdminDomainError).message).toContain('negativos');
+  });
+
+  it('maps HTTP errors across catalog, external search, track creation, genre update, and sync', () => {
+    const captureHttpError = (
+      obs: { subscribe: (handlers: { error: (err: unknown) => void }) => void },
+      url: string,
+      status: number,
+    ): AdminDomainError => {
+      let captured: unknown;
+      obs.subscribe({ error: (err: unknown) => (captured = err) });
+      httpMock.expectOne(url).flush({ detail: 'Err' }, { status, statusText: 'Err' });
+      expect(captured).toBeInstanceOf(AdminDomainError);
+      return captured as AdminDomainError;
+    };
+
+    captureHttpError(
+      service.loadAdminCatalog({ query: 'err' }),
+      '/api/admin/tracks?limit=100&query=err',
+      500,
+    );
+    captureHttpError(
+      service.searchExternalTracks('t', 'a'),
+      '/api/admin/tracks/external-search?limit=10&title=t&artist=a',
+      502,
+    );
+    captureHttpError(
+      service.createTrack({
+        title: 'Fail',
+        artist: 'Artist',
+        genre: 'Pop',
+        duration_seconds: 120,
+        explicit: false,
+      }),
+      '/api/admin/tracks',
+      400,
+    );
+    captureHttpError(service.updateTrackGenre(500, 'Jazz'), '/api/admin/tracks/500/genre', 404);
+    captureHttpError(service.syncCatalog(), '/api/admin/catalog/sync?force=false', 503);
+  });
+
+  it('sorts topModerationReviews, refreshes tracks on syncCatalog(synced:true), restores blocked tracks, and auto-clears toast after 3400ms', () => {
+    vi.useFakeTimers();
+    try {
+      service.hydrateFromBackend();
+      flushHydration({
+        reviews: [
+          {
+            review_id: 1,
+            user_id: 2,
+            track_id: 500,
+            rating: 4,
+            text: 'Low likes',
+            likes_count: 5,
+            is_deleted: false,
+            author_name: 'A',
+            track_title: 'T',
+            track_artist: 'X',
+          },
+          {
+            review_id: 2,
+            user_id: 2,
+            track_id: 500,
+            rating: 5,
+            text: 'High likes',
+            likes_count: 30,
+            is_deleted: false,
+            author_name: 'B',
+            track_title: 'T',
+            track_artist: 'X',
+          },
+          {
+            review_id: 3,
+            user_id: 2,
+            track_id: 500,
+            rating: 1,
+            text: 'Deleted',
+            likes_count: 99,
+            is_deleted: true,
+            author_name: 'C',
+            track_title: 'T',
+            track_artist: 'X',
+          },
+        ],
+      });
+
+      const top = service.topModerationReviews();
+      expect(top.map((r) => r.reviewId)).toEqual([2, 1]);
+
+      service.setTrackBlocked(501, false).subscribe();
+      httpMock.expectOne('/api/admin/tracks/501/block').flush({ track_id: 501, blocked: false });
+      httpMock.expectOne('/api/admin/audience').flush({
+        total_users: 42,
+        total_tracks: 120,
+        active_tracks: 116,
+        blocked_genres: {},
+      });
+      httpMock.expectOne('/api/admin/dashboard').flush({
+        total_users: 42,
+        estimated_net_revenue: 228.9,
+        users_by_plan: {},
+        revenue_by_plan: {},
+      });
+      expect(service.blockedTracks().some((t) => t.trackId === 501)).toBe(false);
+      expect(service.activeTracks().find((t) => t.trackId === 501)?.isDeleted).toBe(false);
+
+      service.syncCatalog(false).subscribe();
+      httpMock.expectOne('/api/admin/catalog/sync?force=false').flush({
+        synced: true,
+        version: 12,
+        message: 'Sincronizado',
+      });
+      httpMock.expectOne('/api/admin/tracks?limit=100').flush([]);
+      httpMock.expectOne('/api/admin/blocked-tracks').flush([]);
+      httpMock.expectOne('/api/admin/audience').flush({
+        total_users: 42,
+        total_tracks: 0,
+        active_tracks: 0,
+        blocked_genres: {},
+      });
+      expect(service.activeTracks().length).toBe(0);
+      expect(service.lastCatalogQuery()).toBe('');
+
+      service.notify('Temporário');
+      expect(service.toastMessage()).toBe('Temporário');
+      vi.advanceTimersByTime(3400);
+      expect(service.toastMessage()).toBe('');
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

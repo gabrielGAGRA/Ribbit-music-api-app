@@ -3,6 +3,7 @@
 from unittest.mock import MagicMock
 
 import pytest
+from fastapi.security import HTTPAuthorizationCredentials
 
 from app.domain.exceptions import (
     AuthenticationRequiredError,
@@ -11,6 +12,8 @@ from app.domain.exceptions import (
 from app.domain.models import Plan, User
 from app.infrastructure.security.token_service import HMACTokenService
 from app.presentation.dependencies.auth import (
+    _decode_token_user_id,
+    get_current_user,
     get_current_user_id,
     get_optional_current_user,
     require_admin,
@@ -167,3 +170,113 @@ def test_require_user_allows_minor_linked_to_family_plan() -> None:
     request.app.state.container.plan_repo.find_by_id.return_value = family_plan
 
     assert require_user(request=request, user_id=16) == 16
+
+
+def test_decode_token_user_id_unconfigured_container_and_bad_sub() -> None:
+    with pytest.raises(RuntimeError, match="not configured"):
+        _decode_token_user_id("tok", None)
+
+    request_no_container = MagicMock()
+    del request_no_container.app.state.container
+    with pytest.raises(RuntimeError, match="not configured"):
+        _decode_token_user_id("tok", request_no_container)
+
+    request = MagicMock()
+    token_service = MagicMock()
+    request.app.state.container.token_service = token_service
+
+    token_service.decode_access_token.return_value = {}
+    with pytest.raises(AuthenticationRequiredError, match="missing subject"):
+        get_current_user_id(request, authorization="Bearer tok")
+
+    token_service.decode_access_token.return_value = {"sub": "not-an-int"}
+    with pytest.raises(AuthenticationRequiredError, match="Invalid user ID"):
+        get_current_user_id(request, authorization="Bearer tok")
+
+    token_service.decode_access_token.return_value = {"sub": 0}
+    with pytest.raises(AuthenticationRequiredError, match="Invalid user ID"):
+        get_current_user_id(request, authorization="Bearer tok")
+
+
+def test_get_current_user_id_rejects_bad_http_credentials() -> None:
+    request, _ = _request_with_token_service()
+
+    with pytest.raises(AuthenticationRequiredError):
+        get_current_user_id(
+            request,
+            credentials=HTTPAuthorizationCredentials(scheme="Basic", credentials="abc"),
+        )
+
+    with pytest.raises(AuthenticationRequiredError):
+        get_current_user_id(
+            request,
+            credentials=HTTPAuthorizationCredentials(
+                scheme="Bearer", credentials="has space"
+            ),
+        )
+
+    with pytest.raises(AuthenticationRequiredError):
+        get_current_user_id(
+            request,
+            credentials=HTTPAuthorizationCredentials(scheme="Bearer", credentials=""),
+        )
+
+
+def test_require_user_allows_minor_when_plan_repo_is_none() -> None:
+    minor = User(
+        user_id=15,
+        email="minor@ribbit.com",
+        password_hash="pw",
+        display_name="Minor",
+        age=15,
+        plan_id=1,
+    )
+    request = MagicMock()
+    request.app.state.container.user_repo.find_by_id.return_value = minor
+    request.app.state.container.plan_repo = None
+
+    assert require_user(request=request, user_id=15) == 15
+
+
+def test_get_current_user_fallback_when_state_user_missing() -> None:
+    user = User(
+        user_id=10,
+        email="user@test.com",
+        password_hash="pw",
+        display_name="User",
+        age=25,
+        plan_id=1,
+    )
+    request = MagicMock()
+    request.state.user = None
+    request.app.state.container.user_repo.find_by_id.return_value = user
+
+    assert get_current_user(request=request, user_id=10) is user
+
+    request.app.state.container.user_repo.find_by_id.return_value = None
+    with pytest.raises(AuthenticationRequiredError, match="User not found"):
+        get_current_user(request=request, user_id=10)
+
+
+def test_get_optional_current_user_anon_missing_and_valid() -> None:
+    request, token_service = _request_with_token_service()
+    assert get_optional_current_user(request=request) is None
+
+    token = token_service.create_access_token(user_id=20)
+    request.app.state.container.user_repo.find_by_id.return_value = None
+    with pytest.raises(AuthenticationRequiredError, match="User not found"):
+        get_optional_current_user(request=request, authorization=f"Bearer {token}")
+
+    adult = User(
+        user_id=20,
+        email="adult@test.com",
+        password_hash="pw",
+        display_name="Adult",
+        age=25,
+        plan_id=1,
+    )
+    request.app.state.container.user_repo.find_by_id.return_value = adult
+    assert (
+        get_optional_current_user(request=request, authorization=f"Bearer {token}")
+        is adult
+    )

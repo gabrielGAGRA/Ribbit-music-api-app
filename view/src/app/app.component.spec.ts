@@ -1,7 +1,9 @@
 import { provideHttpClient, withInterceptors } from '@angular/common/http';
 import { provideHttpClientTesting } from '@angular/common/http/testing';
 import { TestBed } from '@angular/core/testing';
-import { beforeEach, describe, expect, it } from 'vitest';
+import { NavigationEnd, Router } from '@angular/router';
+import { Subject } from 'rxjs';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { AppComponent } from './app.component';
 import { AudioPlayerService } from './core/audio-player.service';
 import { authInterceptor } from './core/auth.interceptor';
@@ -124,5 +126,69 @@ describe('AppComponent', () => {
 
     component['setTheme']('light');
     expect(state.preferredTheme()).toBe('light');
+  });
+
+  it('caps sidebarPlaylists at 2 playlists', () => {
+    state.playlists.set([
+      { id: '1', name: 'Mix 1', count: 0, duration: '0 min', description: '', songs: [] },
+      { id: '2', name: 'Mix 2', count: 0, duration: '0 min', description: '', songs: [] },
+      { id: '3', name: 'Mix 3', count: 0, duration: '0 min', description: '', songs: [] },
+    ]);
+
+    expect(component['sidebarPlaylists']().map((p) => p.name)).toEqual(['Mix 1', 'Mix 2']);
+  });
+
+  it('gates openJamModal based on Spotify link and Premium status', () => {
+    state.spotifyId.set(null);
+    state.spotifyPremium.set(false);
+    component['openJamModal']();
+    expect(state.activeModal()).toBe('spotify-connect');
+
+    state.setModal(null);
+    state.spotifyId.set('sp-user-1');
+    state.spotifyPremium.set(false);
+    component['openJamModal']();
+    expect(state.toast()).toContain('Spotify Premium');
+    expect(state.ribbyAlert()?.title).toBe('Spotify Premium necessário');
+    expect(state.activeModal()).toBeNull();
+
+    state.spotifyPremium.set(true);
+    component['openJamModal']();
+    expect(state.activeModal()).toBe('jam');
+  });
+});
+
+describe('AppComponent router navigation sync', () => {
+  it('updates isAdminRoute and activePage on NavigationEnd events', () => {
+    localStorage.clear();
+    const events$ = new Subject<NavigationEnd>();
+    TestBed.resetTestingModule();
+    TestBed.configureTestingModule({
+      providers: [
+        provideHttpClient(withInterceptors([authInterceptor])),
+        provideHttpClientTesting(),
+        {
+          provide: Router,
+          useValue: {
+            url: '/',
+            events: events$.asObservable(),
+            navigate: vi.fn().mockResolvedValue(true),
+          },
+        },
+      ],
+    });
+
+    const state = TestBed.inject(RibbitStateService);
+    const component = TestBed.runInInjectionContext(() => new AppComponent());
+
+    events$.next(new NavigationEnd(1, '/admin/users', '/admin/users'));
+    TestBed.flushEffects();
+    expect(component['isAdminRoute']()).toBe(true);
+    expect(state.activePage()).toBe('discover');
+
+    events$.next(new NavigationEnd(2, '/playlists', '/playlists'));
+    TestBed.flushEffects();
+    expect(component['isAdminRoute']()).toBe(false);
+    expect(state.activePage()).toBe('playlists');
   });
 });

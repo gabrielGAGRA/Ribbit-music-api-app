@@ -397,3 +397,104 @@ def test_get_track_reviews_hides_explicit_track_when_unauthenticated() -> None:
     )
 
     assert res == []
+
+
+def test_get_my_reviews_adult_minor_filtering_and_missing_user_id() -> None:
+    import pytest
+
+    from app.domain.models import User
+    from app.domain.models.review import ReviewComment
+    from app.presentation.routers.tracks_reviews import get_my_reviews
+
+    mock_use_case = MagicMock()
+    mock_track_repo = MagicMock()
+
+    user_no_id = User(
+        user_id=None,
+        email="noid@r.com",
+        password_hash="pw",
+        display_name="NoId",
+        age=25,
+        plan_id=1,
+    )
+    with pytest.raises(RuntimeError, match="missing its persisted ID"):
+        get_my_reviews(
+            current_user=user_no_id,
+            use_case=mock_use_case,
+            track_repo=mock_track_repo,
+        )
+
+    clean_review = ReviewComment(
+        review_id=1, user_id=2, track_id=10, initial_rating=5, text="Clean"
+    )
+    explicit_review = ReviewComment(
+        review_id=2, user_id=2, track_id=11, initial_rating=5, text="Explicit"
+    )
+    deleted_review = ReviewComment(
+        review_id=3, user_id=2, track_id=12, initial_rating=4, text="Deleted"
+    )
+    mock_use_case.execute.return_value = [
+        clean_review,
+        explicit_review,
+        deleted_review,
+    ]
+
+    adult = User(
+        user_id=2,
+        email="adult@r.com",
+        password_hash="pw",
+        display_name="Adult",
+        age=25,
+        plan_id=1,
+    )
+    adult_res = get_my_reviews(
+        current_user=adult,
+        use_case=mock_use_case,
+        track_repo=mock_track_repo,
+        limit=20,
+    )
+    assert [r.review_id for r in adult_res] == [1, 2, 3]
+    mock_track_repo.find_by_ids.assert_not_called()
+
+    minor = User(
+        user_id=3,
+        email="minor@r.com",
+        password_hash="pw",
+        display_name="Minor",
+        age=15,
+        plan_id=3,
+        primary_account_id=2,
+    )
+    mock_track_repo.find_by_ids.return_value = {
+        10: Track(
+            track_id=10,
+            title="Clean",
+            artist="A",
+            duration_seconds=180,
+            genre="Pop",
+            explicit=False,
+        ),
+        11: Track(
+            track_id=11,
+            title="Explicit",
+            artist="B",
+            duration_seconds=180,
+            genre="Pop",
+            explicit=True,
+        ),
+        12: Track(
+            track_id=12,
+            title="Deleted",
+            artist="C",
+            duration_seconds=180,
+            genre="Pop",
+            is_deleted=True,
+        ),
+    }
+    minor_res = get_my_reviews(
+        current_user=minor,
+        use_case=mock_use_case,
+        track_repo=mock_track_repo,
+        limit=20,
+    )
+    assert [r.review_id for r in minor_res] == [1]

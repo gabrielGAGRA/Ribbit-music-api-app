@@ -1296,6 +1296,181 @@ describe('JamsComponent', () => {
     expect(html).toContain('role="progressbar"');
   });
 
+  it('computes upcomingQueueItems, formattedDurationMinutes, jamSuperlikesLimit, activeJamDragAction, and jamCardTransform', () => {
+    state.songs.set([
+      makeSong(1, 'Track 1'),
+      makeSong(2, 'Track 2'),
+      makeSong(3, 'Track 3'),
+      makeSong(4, 'Track 4'),
+      makeSong(5, 'Track 5'),
+    ]);
+
+    // Fallback when jamId is undefined and queue is empty
+    state.jamState.set({ ...state.jamState(), jamId: undefined, queueItems: [] });
+    const fallbackQueue = component['upcomingQueueItems']();
+    expect(fallbackQueue).toHaveLength(4);
+    expect(fallbackQueue[0]?.song.trackId).toBe(2);
+    expect(fallbackQueue[0]?.votePoints).toBe(4);
+
+    // Active Jam with empty queue returns empty queue, not catalog fallback
+    state.jamState.set({ ...state.jamState(), jamId: 42, queueItems: [] });
+    expect(component['upcomingQueueItems']()).toEqual([]);
+
+    // Populated queue
+    const liveQueueItem = { song: makeSong(99, 'Live Track'), votePoints: 10 };
+    state.jamState.set({ ...state.jamState(), jamId: 42, queueItems: [liveQueueItem] });
+    expect(component['upcomingQueueItems']()).toEqual([liveQueueItem]);
+
+    // formattedDurationMinutes padStart(2, '0')
+    state.jamState.set({ ...state.jamState(), durationMinutes: 5 });
+    expect(component['formattedDurationMinutes']()).toBe('05');
+    state.jamState.set({ ...state.jamState(), durationMinutes: 45 });
+    expect(component['formattedDurationMinutes']()).toBe('45');
+
+    // jamSuperlikesLimit default 5
+    state.jamState.set({ ...state.jamState(), superlikesLimit: 0 });
+    expect(component['jamSuperlikesLimit']()).toBe(5);
+    state.jamState.set({ ...state.jamState(), superlikesLimit: 8 });
+    expect(component['jamSuperlikesLimit']()).toBe(8);
+
+    // activeJamDragAction: small drags and downward drags
+    component['jamDrag'].set({ x: 20, y: 10 });
+    expect(component['activeJamDragAction']()).toBeNull();
+
+    // downward drag: absX < absY and y >= 40
+    component['jamDrag'].set({ x: 20, y: 60 });
+    expect(component['activeJamDragAction']()).toBeNull();
+
+    // superlike upward drag: y <= -40 and absY > absX
+    component['jamDrag'].set({ x: 10, y: -50 });
+    expect(component['activeJamDragAction']()).toBe('superlike');
+
+    // like right drag
+    component['jamDrag'].set({ x: 50, y: 10 });
+    expect(component['activeJamDragAction']()).toBe('like');
+
+    // reject left drag
+    component['jamDrag'].set({ x: -50, y: 10 });
+    expect(component['activeJamDragAction']()).toBe('reject');
+
+    // jamCardTransform
+    component['jamDrag'].set({ x: 0, y: 0 });
+    expect(component['jamCardTransform']()).toBe('');
+    component['jamDrag'].set({ x: 60, y: 30 });
+    expect(component['jamCardTransform']()).toBe('translate(60px, 30px) rotate(2deg)');
+  });
+
+  it('handles offline joinJam and submitJoinRoom with default or custom codes and non-form guard', () => {
+    localStorage.clear();
+    state.spotifyId.set('spot_test');
+    state.spotifyPremium.set(true);
+
+    // Non-form guard
+    const fakeDiv = document.createElement('div');
+    const preventDefaultSpy = vi.fn();
+    component['submitJoinRoom']({
+      preventDefault: preventDefaultSpy,
+      target: fakeDiv,
+    } as unknown as Event);
+    expect(preventDefaultSpy).toHaveBeenCalled();
+    expect(state.jamState().active).toBe(false);
+
+    // Form submission with custom code
+    const form = document.createElement('form');
+    const input = document.createElement('input');
+    input.name = 'jamCode';
+    input.value = 'CUSTOM-JAM-99';
+    form.appendChild(input);
+
+    component['submitJoinRoom']({ preventDefault: vi.fn(), target: form } as unknown as Event);
+    expect(state.jamState().active).toBe(true);
+    expect(state.jamState().code).toBe('CUSTOM-JAM-99');
+    expect(state.jamState().roomId).toBe(999);
+    expect(state.toast()).toContain('CUSTOM-JAM-99');
+
+    // Form submission with empty code defaults to RIBBIT-729
+    input.value = '';
+    component['submitJoinRoom']({ preventDefault: vi.fn(), target: form } as unknown as Event);
+    expect(state.jamState().code).toBe('RIBBIT-729');
+  });
+
+  it('writes to navigator.clipboard on copyCode and delegates loveTrack to saveJamQueueSong in active Jam', () => {
+    const writeTextSpy = vi.fn().mockResolvedValue(undefined);
+    Object.assign(navigator, {
+      clipboard: { writeText: writeTextSpy },
+    });
+
+    state.jamState.set({ ...state.jamState(), code: 'CODE-XYZ' });
+    component['copyCode']();
+    expect(writeTextSpy).toHaveBeenCalledWith('CODE-XYZ');
+    expect(state.toast()).toContain('CODE-XYZ copiado');
+
+    // Active Jam: loveTrack delegates to saveJamQueueSong
+    const song = makeSong(777, 'Jam Track');
+    const saveJamQueueSongSpy = vi.spyOn(state, 'saveJamQueueSong');
+
+    state.jamState.set({ ...state.jamState(), jamId: 10 });
+    component['loveTrack'](song);
+    expect(saveJamQueueSongSpy).toHaveBeenCalledWith(song);
+
+    // Non-active Jam: loveTrack shows toast
+    state.jamState.set({ ...state.jamState(), jamId: undefined });
+    component['loveTrack'](song);
+    expect(state.toast()).toContain('adicionada às suas favoritas');
+  });
+
+  it('handles superlike quota exhaustion guard, pointer capture, drag snapback, and preventNativeDrag', () => {
+    state.songs.set([makeSong(1, 'Song 1'), makeSong(2, 'Song 2')]);
+    vi.spyOn(state, 'tryConsumeJamSuperlike').mockReturnValue(false);
+    const advanceDeckSpy = vi.spyOn(state, 'advanceJamDeckCursor');
+
+    component['decideJamCard']('superlike');
+    expect(advanceDeckSpy).not.toHaveBeenCalled();
+
+    // preventNativeDrag
+    const preventDefaultSpy = vi.fn();
+    component['preventNativeDrag']({ preventDefault: preventDefaultSpy } as unknown as Event);
+    expect(preventDefaultSpy).toHaveBeenCalled();
+
+    // pointer capture success and failure resilience
+    const setPointerCaptureSpy = vi.fn().mockImplementation(() => {
+      throw new Error('Pointer capture failed');
+    });
+    const currentTarget = document.createElement('div');
+    currentTarget.setPointerCapture = setPointerCaptureSpy;
+
+    const preventDefault = vi.fn();
+    const pointerEvent = {
+      isPrimary: true,
+      cancelable: true,
+      clientX: 50,
+      clientY: 50,
+      pointerId: 4,
+      target: document.createElement('div'),
+      currentTarget,
+      preventDefault,
+    } as unknown as PointerEvent;
+
+    expect(() => {
+      component['startJamCardDrag'](pointerEvent);
+    }).not.toThrow();
+    expect(preventDefault).toHaveBeenCalled();
+    expect(setPointerCaptureSpy).toHaveBeenCalledWith(4);
+
+    // Drag snapback when drag action is null
+    component['moveJamCardDrag']({
+      isPrimary: true,
+      clientX: 55,
+      clientY: 55,
+    } as unknown as PointerEvent);
+    expect(component['jamDrag']().x).toBe(5);
+
+    // finish drag snaps back to {x: 0, y: 0}
+    component['finishJamCardDrag']();
+    expect(component['jamDrag']()).toEqual({ x: 0, y: 0 });
+    expect(component['isDraggingJam']()).toBe(false);
+  });
+
   it('computes remaining playback time and progress from the active track start time', () => {
     const track = makeSong(12, 'Current Track');
     const startedAt = new Date(Date.now() - 30_500).toISOString();

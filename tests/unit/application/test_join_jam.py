@@ -4,10 +4,15 @@ from unittest.mock import MagicMock
 
 import pytest
 
+from app.application.dtos.jam_dtos import JoinJamCommand
 from app.application.ports.repositories.jam_repository import JamRepositoryPort
 from app.application.ports.repositories.user_repository import UserRepositoryPort
 from app.application.use_cases.jam.join_jam import JoinJamUseCase
-from app.domain.exceptions import EntityNotFoundError, PermissionDeniedError
+from app.domain.exceptions import (
+    BusinessRuleViolationError,
+    EntityNotFoundError,
+    PermissionDeniedError,
+)
 from app.domain.models import User
 from app.domain.models.jam import Jam
 
@@ -94,3 +99,43 @@ def test_join_jam_blocks_unlinked_and_non_spotify_premium_user() -> None:
         use_case.execute(room_code="JAM-ABC123", user_id=5)
     assert exc_info.value.details.get("rule_name") == "spotify_premium_required"
     jam_repo.add_participant.assert_not_called()
+
+
+def test_join_jam_command_adds_participant_and_validates_code_and_user() -> None:
+    jam = Jam(
+        jam_id=10,
+        host_user_id=1,
+        room_name="Pond Party",
+        room_code="123456",
+        is_active=True,
+    )
+    user = User(
+        user_id=5,
+        email="vip@ribbit.com",
+        password_hash="pw",
+        display_name="VIP",
+        age=22,
+        plan_id=1,
+        spotify_id="spot_5",
+        spotify_premium=True,
+    )
+    jam_repo = MagicMock(spec=JamRepositoryPort)
+    jam_repo.find_by_code.return_value = jam
+    user_repo = MagicMock(spec=UserRepositoryPort)
+    user_repo.find_by_id.return_value = user
+
+    use_case = JoinJamUseCase(jam_repo=jam_repo, user_repo=user_repo)
+
+    with pytest.raises(ValueError, match="room_code must be provided"):
+        use_case.execute()
+
+    with pytest.raises(BusinessRuleViolationError, match="Room code format is invalid"):
+        use_case.execute(JoinJamCommand(room_code="bad code!", user_id=5))
+
+    result = use_case.execute(JoinJamCommand(room_code="123456", user_id=5))
+    assert result is jam
+    jam_repo.add_participant.assert_called_once_with(10, 5)
+
+    user_repo.find_by_id.return_value = None
+    with pytest.raises(EntityNotFoundError, match="User with ID 99 not found"):
+        use_case.execute(JoinJamCommand(room_code="123456", user_id=99))

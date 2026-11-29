@@ -4,6 +4,7 @@ from unittest.mock import MagicMock
 
 import pytest
 
+from app.application.dtos.user_dtos import AddFamilyMemberCommand
 from app.application.ports.repositories.plan_repository import PlanRepositoryPort
 from app.application.ports.repositories.user_repository import UserRepositoryPort
 from app.application.ports.services.password_hasher import PasswordHasherPort
@@ -703,3 +704,234 @@ def test_add_family_member_provisioning_missing_birth_date_raises_violation() ->
         )
 
     user_repo.save.assert_not_called()
+
+
+def test_add_family_member_command_links_and_provisions() -> None:
+    primary_user = User(
+        user_id=1,
+        email="primary@test.com",
+        password_hash="hash",
+        display_name="Primary",
+        age=30,
+        plan_id=3,
+    )
+    dependent_user = User(
+        user_id=2,
+        email="dep@test.com",
+        password_hash="hash",
+        display_name="Dep",
+        age=14,
+        plan_id=1,
+    )
+    family_plan = Plan(
+        plan_id=3,
+        name="Família",
+        initial_monthly_price=27.90,
+        initial_max_profiles=4,
+    )
+    user_repo = MagicMock(spec=UserRepositoryPort)
+    user_repo.find_by_id.side_effect = lambda uid: (
+        primary_user if uid == 1 else dependent_user
+    )
+    user_repo.find_by_email.return_value = None
+    user_repo.list_dependents.return_value = []
+    user_repo.save.side_effect = lambda u: u
+    plan_repo = MagicMock(spec=PlanRepositoryPort)
+    plan_repo.find_by_id.return_value = family_plan
+
+    use_case = AddFamilyMemberUseCase(user_repo=user_repo, plan_repo=plan_repo)
+
+    linked = use_case.execute(
+        0,
+        command=AddFamilyMemberCommand(primary_user_id=1, dependent_user_id=2),
+    )
+    assert linked.primary_account_id == 1
+
+    provisioned = use_case.execute(
+        0,
+        command=AddFamilyMemberCommand(
+            primary_user_id=1,
+            email="child@test.com",
+            password="secretpassword",
+            display_name="Child",
+            birth_date="2015-03-10",
+        ),
+    )
+    assert provisioned.primary_account_id == 1
+    assert provisioned.email == "child@test.com"
+
+
+def test_add_family_member_malformed_and_future_birth_date() -> None:
+    primary_user = User(
+        user_id=1,
+        email="primary@test.com",
+        password_hash="hash",
+        display_name="Primary",
+        age=30,
+        plan_id=3,
+    )
+    family_plan = Plan(
+        plan_id=3,
+        name="Família",
+        initial_monthly_price=27.90,
+        initial_max_profiles=4,
+    )
+    user_repo = MagicMock(spec=UserRepositoryPort)
+    user_repo.find_by_id.return_value = primary_user
+    user_repo.find_by_email.return_value = None
+    user_repo.list_dependents.return_value = []
+    plan_repo = MagicMock(spec=PlanRepositoryPort)
+    plan_repo.find_by_id.return_value = family_plan
+
+    use_case = AddFamilyMemberUseCase(user_repo=user_repo, plan_repo=plan_repo)
+
+    with pytest.raises(BusinessRuleViolationError, match="Invalid birth date"):
+        use_case.execute(
+            primary_user_id=1,
+            email="dep@test.com",
+            password="secretpassword",
+            display_name="Dep",
+            birth_date="not-a-date",
+        )
+
+    with pytest.raises(
+        BusinessRuleViolationError, match="Birth date cannot be in the future"
+    ):
+        use_case.execute(
+            primary_user_id=1,
+            email="dep@test.com",
+            password="secretpassword",
+            display_name="Dep",
+            birth_date="2099-01-01",
+        )
+
+
+def test_add_family_member_incomplete_details_raises_violation() -> None:
+    primary_user = User(
+        user_id=1,
+        email="primary@test.com",
+        password_hash="hash",
+        display_name="Primary",
+        age=30,
+        plan_id=3,
+    )
+    family_plan = Plan(
+        plan_id=3,
+        name="Família",
+        initial_monthly_price=27.90,
+        initial_max_profiles=4,
+    )
+    user_repo = MagicMock(spec=UserRepositoryPort)
+    user_repo.find_by_id.return_value = primary_user
+    plan_repo = MagicMock(spec=PlanRepositoryPort)
+    plan_repo.find_by_id.return_value = family_plan
+
+    use_case = AddFamilyMemberUseCase(user_repo=user_repo, plan_repo=plan_repo)
+
+    with pytest.raises(
+        BusinessRuleViolationError, match="Family member details are incomplete"
+    ):
+        use_case.execute(primary_user_id=1, email="only-email@test.com")
+
+
+def test_add_family_member_admin_fallback_synthetic_family_plan() -> None:
+    admin = User(
+        user_id=1,
+        email="admin@test.com",
+        password_hash="hash",
+        display_name="Admin",
+        age=30,
+        plan_id=1,
+        is_admin=True,
+    )
+    free_plan = Plan(
+        plan_id=1,
+        name="Free",
+        initial_monthly_price=0.0,
+        initial_max_profiles=1,
+    )
+    user_repo = MagicMock(spec=UserRepositoryPort)
+    user_repo.find_by_id.return_value = admin
+    user_repo.find_by_email.return_value = None
+    user_repo.list_dependents.return_value = []
+    user_repo.save.side_effect = lambda u: u
+
+    plan_repo = MagicMock(spec=PlanRepositoryPort)
+    plan_repo.find_by_id.return_value = free_plan
+    plan_repo.list_all.return_value = [free_plan]
+
+    use_case = AddFamilyMemberUseCase(user_repo=user_repo, plan_repo=plan_repo)
+
+    created = use_case.execute(
+        primary_user_id=1,
+        email="dep@test.com",
+        password="secretpassword",
+        display_name="Dep",
+        birth_date="2014-01-01",
+    )
+    assert created.primary_account_id == 1
+    assert created.plan_id == 1
+
+
+def test_add_family_member_existing_user_guards_for_hasher_and_user_id() -> None:
+    primary_user = User(
+        user_id=1,
+        email="primary@test.com",
+        password_hash="hash",
+        display_name="Primary",
+        age=30,
+        plan_id=3,
+    )
+    family_plan = Plan(
+        plan_id=3,
+        name="Família",
+        initial_monthly_price=27.90,
+        initial_max_profiles=4,
+    )
+    existing_no_id = User(
+        user_id=None,
+        email="existing@test.com",
+        password_hash="hashed-pw",
+        display_name="Existing",
+        age=25,
+        plan_id=1,
+    )
+    user_repo = MagicMock(spec=UserRepositoryPort)
+    user_repo.find_by_id.return_value = primary_user
+    user_repo.find_by_email.return_value = existing_no_id
+    plan_repo = MagicMock(spec=PlanRepositoryPort)
+    plan_repo.find_by_id.return_value = family_plan
+
+    uc_no_hasher = AddFamilyMemberUseCase(
+        user_repo=user_repo, plan_repo=plan_repo, password_hasher=None
+    )
+    with pytest.raises(RuntimeError, match="Password hasher is required"):
+        uc_no_hasher.execute(
+            primary_user_id=1,
+            email="existing@test.com",
+            password="secret",
+        )
+
+    hasher = MagicMock(spec=PasswordHasherPort)
+    hasher.verify_password.return_value = True
+    uc_with_hasher = AddFamilyMemberUseCase(
+        user_repo=user_repo, plan_repo=plan_repo, password_hasher=hasher
+    )
+    with pytest.raises(RuntimeError, match="missing its persisted ID"):
+        uc_with_hasher.execute(
+            primary_user_id=1,
+            email="existing@test.com",
+            password="secret",
+        )
+
+    primary_no_id = User(
+        user_id=None,
+        email="noid@test.com",
+        password_hash="hash",
+        display_name="NoId",
+        age=30,
+        plan_id=3,
+    )
+    user_repo.find_by_id.return_value = primary_no_id
+    with pytest.raises(EntityNotFoundError, match="Primary user 1 not found"):
+        uc_with_hasher.execute(primary_user_id=1, dependent_user_id=2)

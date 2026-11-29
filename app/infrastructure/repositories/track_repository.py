@@ -958,6 +958,7 @@ class SQLiteTrackRepository(TrackRepositoryPort):
             t.spotify_id,
             t.title,
             t.artist,
+            t.album,
             t.duration_seconds,
             t.genre,
             t.country,
@@ -975,10 +976,10 @@ class SQLiteTrackRepository(TrackRepositoryPort):
         self.conn.executemany(
             """
             INSERT INTO tracks (
-                spotify_id, title, artist, duration_seconds, genre,
+                spotify_id, title, artist, album, duration_seconds, genre,
                 country, release_year, cover_url, itunes_preview_url,
                 explicit, is_deleted, created_at
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             rows,
         )
@@ -997,6 +998,7 @@ class SQLiteTrackRepository(TrackRepositoryPort):
                     spotify_id TEXT,
                     title TEXT NOT NULL,
                     artist TEXT NOT NULL,
+                    album TEXT,
                     duration_seconds INTEGER NOT NULL,
                     genre TEXT NOT NULL,
                     country TEXT,
@@ -1013,22 +1015,22 @@ class SQLiteTrackRepository(TrackRepositoryPort):
             cursor.executemany(
                 """
                 INSERT INTO _stage_tracks (
-                    spotify_id, title, artist, duration_seconds, genre,
+                    spotify_id, title, artist, album, duration_seconds, genre,
                     country, release_year, cover_url, itunes_preview_url,
                     explicit, is_deleted, created_at
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 rows,
             )
             cursor.execute(
                 """
                 INSERT INTO tracks (
-                    spotify_id, title, artist, duration_seconds, genre,
+                    spotify_id, title, artist, album, duration_seconds, genre,
                     country, release_year, cover_url, itunes_preview_url,
                     explicit, is_deleted, created_at
                 )
                 SELECT
-                    s.spotify_id, s.title, s.artist, s.duration_seconds, s.genre,
+                    s.spotify_id, s.title, s.artist, s.album, s.duration_seconds, s.genre,
                     s.country, s.release_year, s.cover_url, s.itunes_preview_url,
                     s.explicit, s.is_deleted, s.created_at
                 FROM _stage_tracks s

@@ -33,6 +33,10 @@ describe('api-error', () => {
       toApiError(new HttpErrorResponse({ status: 422, error: { detail: [{ msg: 'Invalid' }] } }))
         .message,
     ).toBe('Invalid');
+    expect(
+      toApiError(new HttpErrorResponse({ status: 422, error: { detail: [{ not_msg: 123 }] } }))
+        .message,
+    ).toBe('Não foi possível concluir a operação no servidor.');
     expect(toApiError(new HttpErrorResponse({ status: 0, error: 'raw' })).errorCode).toBe(
       'NetworkError',
     );
@@ -96,5 +100,32 @@ describe('api-error', () => {
     expect(translateApiErrorMessage('Family plan profile limit of 4 reached.')).toBe(
       'Limite de 4 perfis do Plano Família atingido.',
     );
+  });
+
+  it('translates all remaining pattern-matched error messages', () => {
+    const cases: Array<[input: string, expected: string]> = [
+      ['Dependent user 5 not found.', 'Conta dependente não encontrada.'],
+      ['Member user 99 not found.', 'Conta dependente não encontrada.'],
+      ['Host user 42 not found.', 'Anfitrião não encontrado.'],
+      ['User with ID 100 not found.', 'Usuário não encontrado.'],
+      ['User 123 not found.', 'Usuário não encontrado.'],
+      ['Plan with ID 2 not found.', 'Plano não encontrado.'],
+      ['Plan 7 not found.', 'Plano não encontrado.'],
+      ['Track with ID 55 not found or inactive.', 'Faixa não encontrada ou indisponível.'],
+      ['Track 77 not found.', 'Faixa não encontrada.'],
+      ['Playlist with ID 10 not found.', 'Playlist não encontrada.'],
+      ['Jam session 333 not found.', 'Sala Jam não encontrada.'],
+      [
+        'Spotify OAuth state mismatch or expired.',
+        'Sessão de conexão com o Spotify expirada ou inválida. Tente novamente.',
+      ],
+      ['String should have at most 30 characters', 'O campo deve ter no máximo 30 caracteres.'],
+      ['value is not a valid email address: missing @', 'Informe um endereço de e-mail válido.'],
+      ['Input should be less than or equal to 10', 'O valor deve ser menor ou igual a 10.'],
+    ];
+
+    for (const [input, expected] of cases) {
+      expect(translateApiErrorMessage(input)).toBe(expected);
+    }
   });
 });
