@@ -196,9 +196,9 @@ As 35 histórias de usuário (HU01–HU35), organizadas em 7 épicos com **Defin
 | Ferramenta | Versão Exata | Finalidade |
 | :--- | :--- | :--- |
 | **Docker Engine & Docker Compose** | `docker.io` `24.x+` / `docker-compose-v2` (`v2.x+`) / `nginx:alpine` | Orquestração local dos containers (`backend`, `frontend` servido via `nginx:alpine` e `gcs-emulator`) |
-| **Pytest** + **pytest-cov** + **coverage** + **Hypothesis** | `9.2.0` / `7.1.0` / `7.17.3` / `6.170.17` | Suíte de testes unitários, propriedade e integração da API do backend (1054 testes, 85.61% de cobertura; atualizado após suíte final) |
+| **Pytest** + **pytest-cov** + **coverage** + **Hypothesis** | `9.2.0` / `7.1.0` / `7.17.3` / `6.170.17` | Suíte de testes unitários, propriedade e integração da API do backend (1070 testes, 85.43% de cobertura) |
 | **Playwright** + **ffmpeg** | `1.65.1` (`@playwright/test`) / `ffmpeg` (Ubuntu) | Testes funcionais ponta a ponta no navegador e gravação de vídeos de execução (`npm run record:e2e`) |
-| **Vitest** + **@vitest/coverage-v8** + **JSDOM** | `5.1.2` / `5.1.2` / `26.1.0` | Suíte de testes unitários e cobertura do frontend Angular (322 testes em 46 arquivos, 87.15% de linhas; atualizado após suíte final) |
+| **Vitest** + **@vitest/coverage-v8** + **JSDOM** | `5.1.2` / `5.1.2` / `26.1.0` | Suíte de testes unitários e cobertura do frontend Angular (329 testes em 46 arquivos, 87.29% de linhas) |
 | **Ruff** | `0.17.5` | Linter e formatador Python |
 | **Pyrefly** | `1.4.1` | Verificador estático de tipos Python (`preset = "strict"`) |
 | **Oxlint** + **oxlint-tsgolint** + **Oxfmt** | `1.88.0` / `7.0.2004` / `0.73.0` | Linting *type-aware* e formatação TypeScript/HTML/CSS |
