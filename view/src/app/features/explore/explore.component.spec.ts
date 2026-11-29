@@ -434,6 +434,8 @@ describe('ExploreComponent', () => {
     expect(component['filteredSongs']().map((s) => s.title)).toEqual(['String Time']);
 
     component.ngOnInit();
-    httpMock.match('/api/reviews/feed').forEach((r) => r.flush([]));
+    httpMock.match('/api/reviews/feed').forEach((r) => {
+      r.flush([]);
+    });
   });
 });
