@@ -7,8 +7,8 @@ import pytest
 from app.application.use_cases.review.like_review_comment import (
     LikeReviewCommentUseCase,
 )
-from app.domain.exceptions import EntityNotFoundError
-from app.domain.models import ReviewComment
+from app.domain.exceptions import BusinessRuleViolationError, EntityNotFoundError
+from app.domain.models import ReviewComment, Track, User
 
 
 def _identity_review(r: ReviewComment) -> ReviewComment:
@@ -87,3 +87,46 @@ def test_like_review_comment_deleted_raises_error() -> None:
 
     with pytest.raises(EntityNotFoundError):
         use_case.execute(review_id=1, user_id=20)
+
+
+def test_like_review_comment_rejects_minor_on_explicit_track() -> None:
+    review = ReviewComment(
+        review_id=1,
+        user_id=10,
+        track_id=100,
+        initial_rating=5,
+        text="Explicit song!",
+    )
+    minor_user = User(
+        user_id=20,
+        email="minor@ribbit.com",
+        password_hash="pw",
+        display_name="Minor",
+        age=15,
+        plan_id=1,
+    )
+    explicit_track = Track(
+        track_id=100,
+        title="Explicit",
+        artist="Artist",
+        duration_seconds=200,
+        genre="Hip Hop",
+        explicit=True,
+    )
+    review_repo = MagicMock()
+    review_repo.find_by_id.return_value = review
+    user_repo = MagicMock()
+    user_repo.find_by_id.return_value = minor_user
+    track_repo = MagicMock()
+    track_repo.find_by_id.return_value = explicit_track
+
+    use_case = LikeReviewCommentUseCase(
+        review_repo=review_repo,
+        user_repo=user_repo,
+        track_repo=track_repo,
+    )
+
+    with pytest.raises(BusinessRuleViolationError):
+        use_case.execute(review_id=1, user_id=20)
+    review_repo.save.assert_not_called()
+    review_repo.record_like.assert_not_called()

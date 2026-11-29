@@ -302,14 +302,6 @@ def seed_database(
         },
     ]
 
-    conn.execute(
-        "UPDATE tracks SET cover_url = NULL WHERE cover_url LIKE 'https://example.com/%'"
-    )
-    conn.execute(
-        "UPDATE tracks SET itunes_preview_url = NULL "
-        "WHERE itunes_preview_url LIKE 'https://example.com/%'"
-    )
-
     if (
         resolved_settings.environment.lower() != "production"
         and not resolved_settings.gcs_bucket_name

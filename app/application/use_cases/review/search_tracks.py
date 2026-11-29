@@ -216,6 +216,7 @@ class SearchTracksUseCase:
             if start_y <= end_y:
                 year_filter = list(range(start_y, end_y + 1))
 
+        effective_include_deleted = bool(command.include_deleted and user.is_admin)
         tracks = self.track_repo.find_by_filters(
             artist=command.artist,
             album=command.album,
@@ -227,7 +228,7 @@ class SearchTracksUseCase:
             query=command.query,
             min_rating=command.min_rating,
             sort_by=command.sort_by,
-            include_deleted=command.include_deleted,
+            include_deleted=effective_include_deleted,
             block_explicit=user.is_minor(),
             excluded_genre_terms=user.restricted_genre_terms(),
             limit=command.limit,
@@ -266,7 +267,8 @@ class SearchTracksUseCase:
         results = [
             track
             for track in tracks
-            if not user.is_track_restricted_for_minor(track)
+            if (effective_include_deleted or not track.is_deleted)
+            and not user.is_track_restricted_for_minor(track)
             and self._matches_search_filters(track, artist_filter, title_filter)
         ]
         if title_filter and command.sort_by is None:

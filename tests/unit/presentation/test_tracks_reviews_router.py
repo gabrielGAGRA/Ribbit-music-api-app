@@ -311,3 +311,89 @@ def test_search_tracks_forwards_album_country_and_duration_filters() -> None:
             offset=0,
         )
     )
+
+
+def test_get_community_feed_hides_explicit_and_deleted_when_unauthenticated() -> None:
+    from app.domain.models.review import ReviewComment
+    from app.presentation.routers.tracks_reviews import get_community_feed
+
+    clean_review = ReviewComment(
+        review_id=1, user_id=2, track_id=10, initial_rating=5, text="Clean"
+    )
+    explicit_review = ReviewComment(
+        review_id=2, user_id=2, track_id=11, initial_rating=5, text="Explicit"
+    )
+    deleted_review = ReviewComment(
+        review_id=3, user_id=2, track_id=12, initial_rating=4, text="Deleted"
+    )
+    mock_use_case = MagicMock()
+    mock_use_case.execute.return_value = [
+        clean_review,
+        explicit_review,
+        deleted_review,
+    ]
+    mock_track_repo = MagicMock()
+    mock_track_repo.find_by_ids.return_value = {
+        10: Track(
+            track_id=10,
+            title="Clean",
+            artist="A",
+            duration_seconds=180,
+            genre="Pop",
+            explicit=False,
+        ),
+        11: Track(
+            track_id=11,
+            title="Explicit",
+            artist="B",
+            duration_seconds=180,
+            genre="Pop",
+            explicit=True,
+        ),
+        12: Track(
+            track_id=12,
+            title="Deleted",
+            artist="C",
+            duration_seconds=180,
+            genre="Pop",
+            is_deleted=True,
+        ),
+    }
+
+    res = get_community_feed(
+        use_case=mock_use_case,
+        track_repo=mock_track_repo,
+        current_user=None,
+    )
+
+    assert [r.review_id for r in res] == [1]
+
+
+def test_get_track_reviews_hides_explicit_track_when_unauthenticated() -> None:
+    from app.domain.models.review import ReviewComment
+    from app.presentation.routers.tracks_reviews import get_track_reviews
+
+    mock_use_case = MagicMock()
+    mock_use_case.execute.return_value = [
+        ReviewComment(
+            review_id=2, user_id=2, track_id=11, initial_rating=5, text="Explicit"
+        )
+    ]
+    mock_track_repo = MagicMock()
+    mock_track_repo.find_by_id.return_value = Track(
+        track_id=11,
+        title="Explicit",
+        artist="B",
+        duration_seconds=180,
+        genre="Pop",
+        explicit=True,
+    )
+
+    res = get_track_reviews(
+        track_id=11,
+        use_case=mock_use_case,
+        track_repo=mock_track_repo,
+        current_user=None,
+    )
+
+    assert res == []

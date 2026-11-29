@@ -113,10 +113,10 @@ def test_family_parental_controls_201_and_minor_bypasses_closed(make_client) -> 
         == 201
     )
 
-    # Anonymous feed still sees both
+    # Anonymous feed filters out explicit tracks
     anon_feed = client.get("/api/reviews/feed")
     assert anon_feed.status_code == 200
-    assert {r["track_id"] for r in anon_feed.json()} == {clean_id, explicit_id}
+    assert {r["track_id"] for r in anon_feed.json()} == {clean_id}
 
     # Minor login
     minor_login = client.post(

@@ -319,3 +319,36 @@ def test_seed_database_skips_sample_tracks_with_gcs_or_production() -> None:
             assert track_count == 0
         finally:
             conn.close()
+
+
+def test_seed_database_preserves_e2e_example_urls() -> None:
+    conn = create_connection(":memory:")
+    try:
+        migrate_additive_columns(conn)
+        conn.execute(
+            """
+            INSERT INTO tracks (
+                track_id, title, artist, duration_seconds, genre,
+                cover_url, itunes_preview_url, explicit, is_deleted, created_at
+            ) VALUES (
+                1, 'E2E Track', 'E2E Artist', 200, 'Pop',
+                'https://example.com/cover/1.jpg',
+                'https://example.com/preview/1.mp3',
+                0, 0, '2026-01-01T00:00:00Z'
+            )
+            """
+        )
+        conn.commit()
+
+        seed_database(
+            conn,
+            password_hasher=PBKDF2PasswordHasher(iterations=1_000),
+        )
+
+        row = conn.execute(
+            "SELECT cover_url, itunes_preview_url FROM tracks WHERE track_id = 1"
+        ).fetchone()
+        assert row["cover_url"] == "https://example.com/cover/1.jpg"
+        assert row["itunes_preview_url"] == "https://example.com/preview/1.mp3"
+    finally:
+        conn.close()

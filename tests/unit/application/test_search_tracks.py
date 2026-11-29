@@ -550,11 +550,12 @@ def test_search_tracks_includes_deleted_tracks_when_requested_without_fallback()
 ):
     user = User(
         user_id=1,
-        email="adult@ribbit.com",
+        email="admin@ribbit.com",
         password_hash="hash",
-        display_name="Adult",
+        display_name="Admin",
         age=25,
         plan_id=1,
+        is_admin=True,
     )
     user_repo = MagicMock(spec=UserRepositoryPort)
     user_repo.find_by_id.return_value = user
@@ -650,6 +651,59 @@ def test_search_tracks_forwards_album_country_and_duration_filters(
         include_deleted=False,
         block_explicit=mock_user.is_minor(),
         excluded_genre_terms=mock_user.restricted_genre_terms(),
+        limit=50,
+        offset=0,
+    )
+
+
+def test_search_tracks_forces_include_deleted_false_for_non_admin() -> None:
+    user = User(
+        user_id=1,
+        email="user@ribbit.com",
+        password_hash="pw",
+        display_name="Regular User",
+        age=25,
+        plan_id=1,
+        is_admin=False,
+    )
+    user_repo = MagicMock(spec=UserRepositoryPort)
+    user_repo.find_by_id.return_value = user
+
+    deleted_track = Track(
+        track_id=88,
+        title="Removed Song",
+        artist="Ghost Artist",
+        duration_seconds=200,
+        genre="Rock",
+        is_deleted=True,
+    )
+    track_repo = MagicMock(spec=TrackRepositoryPort)
+    track_repo.find_by_filters.return_value = [deleted_track]
+
+    use_case = SearchTracksUseCase(user_repo=user_repo, track_repo=track_repo)
+    res = use_case.execute(
+        SearchTracksCommand(
+            user_id=1,
+            query="Removed Song",
+            include_deleted=True,
+        )
+    )
+
+    assert res == []
+    track_repo.find_by_filters.assert_called_once_with(
+        artist=None,
+        album=None,
+        genre=None,
+        country=None,
+        year=None,
+        min_duration_seconds=None,
+        max_duration_seconds=None,
+        query="Removed Song",
+        min_rating=None,
+        sort_by=None,
+        include_deleted=False,
+        block_explicit=False,
+        excluded_genre_terms=(),
         limit=50,
         offset=0,
     )
