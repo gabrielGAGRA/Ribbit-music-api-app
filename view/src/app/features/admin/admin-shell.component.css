@@ -304,3 +304,47 @@
     bottom: 78px;
   }
 }
+
+@media (max-width: 480px) {
+  .admin-topbar {
+    padding: 0 10px;
+    gap: 8px;
+  }
+
+  .admin-mobile-brand {
+    gap: 5px;
+    min-width: 0;
+    flex-shrink: 1;
+  }
+
+  .admin-mobile-brand .console-pill {
+    font-size: 9px;
+    padding: 2px 5px;
+    letter-spacing: 0.08em;
+  }
+
+  .admin-topbar-actions {
+    gap: 6px;
+    min-width: 0;
+    flex-shrink: 0;
+  }
+
+  .admin-datasource-badge {
+    font-size: 9.5px;
+    padding: 3px 7px;
+    letter-spacing: 0.02em;
+    white-space: nowrap;
+  }
+
+  .mobile-app-shortcut {
+    padding: 6px 8px;
+  }
+
+  .mobile-app-shortcut-label {
+    display: none;
+  }
+
+  .admin-identity {
+    padding: 2px;
+  }
+}

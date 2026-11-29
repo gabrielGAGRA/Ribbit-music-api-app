@@ -76,9 +76,11 @@
           type="button"
           class="outline-button small-btn mobile-app-shortcut"
           (click)="openListenerApp()"
+          aria-label="Ir para App Ouvinte"
+          title="Ir para App Ouvinte"
         >
           <app-icon name="headphones" [size]="15" />
-          <span>App Ouvinte</span>
+          <span class="mobile-app-shortcut-label">App Ouvinte</span>
         </button>
         <div class="admin-identity">
           <span class="avatar small-avatar admin-avatar">{{ adminInitials() }}</span>
