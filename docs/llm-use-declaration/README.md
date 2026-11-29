@@ -44,6 +44,7 @@ Registramos aqui, como forma de créditos.
 | :--- | :--- | :--- |
 | Format Check | [format_check.md](./Carol/format_check.md) | Sonnet 5.5 |
 | Prompt Inicial | [prompt_inicial.md](./Carol/prompt_inicial.md) | GPT 6 Luna |
+| TODO.md | [todo_prompt.md](./Carol/todo_prompt.md) | Sonnet 5.5 |
 
 ### Fernando
 
