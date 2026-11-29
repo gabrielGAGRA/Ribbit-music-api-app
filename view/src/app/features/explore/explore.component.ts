@@ -92,34 +92,22 @@ export class ExploreComponent implements OnInit {
       : null;
   }
 
-  protected readonly hasActiveSearch = computed<boolean>(() => {
-    const q = this.query().trim();
-    const genre = this.state.searchFilterGenre();
-    const artist = this.state.searchFilterArtist().trim();
-    const album = this.exploreFilters.album().trim();
-    const country = this.exploreFilters.country().trim();
-    const minDuration = this.exploreFilters.minDuration();
-    const maxDuration = this.exploreFilters.maxDuration();
-    const year = this.state.searchFilterYear();
-    const startDate = this.state.searchFilterStartDate().trim();
-    const endDate = this.state.searchFilterEndDate().trim();
-    const minRating = this.state.searchFilterMinRating();
-    const sortBy = this.state.searchSortBy();
-    return (
-      q.length > 0 ||
-      genre !== 'Todos' ||
-      artist.length > 0 ||
-      album.length > 0 ||
-      country.length > 0 ||
-      minDuration !== null ||
-      maxDuration !== null ||
-      year !== undefined ||
-      startDate.length > 0 ||
-      endDate.length > 0 ||
-      minRating !== null ||
-      sortBy !== 'default'
-    );
-  });
+  protected readonly hasActiveSearch = computed<boolean>(() =>
+    [
+      this.query().trim().length > 0,
+      this.state.searchFilterGenre() !== 'Todos',
+      this.state.searchFilterArtist().trim().length > 0,
+      this.exploreFilters.album().trim().length > 0,
+      this.exploreFilters.country().trim().length > 0,
+      this.exploreFilters.minDuration() !== null,
+      this.exploreFilters.maxDuration() !== null,
+      this.state.searchFilterYear() !== undefined,
+      this.state.searchFilterStartDate().trim().length > 0,
+      this.state.searchFilterEndDate().trim().length > 0,
+      this.state.searchFilterMinRating() !== null,
+      this.state.searchSortBy() !== 'default',
+    ].some(Boolean),
+  );
 
   protected readonly filteredSongs = computed<readonly Song[]>(() => {
     if (!this.hasActiveSearch()) return [];
@@ -148,28 +136,23 @@ export class ExploreComponent implements OnInit {
     return filtered;
   });
 
+  private matchesSubstring(haystack: string | undefined, needle: string): boolean {
+    const trimmed = needle.toLowerCase().trim();
+    return !trimmed || (haystack ?? '').toLowerCase().includes(trimmed);
+  }
+
   private matchesLocalTextFilters(song: Song): boolean {
-    const query = this.query().toLowerCase().trim();
-    if (
-      query &&
-      !`${song.title} ${song.artist} ${song.genre} ${song.album}`.toLowerCase().includes(query)
-    ) {
-      return false;
-    }
     const genre = this.state.searchFilterGenre();
     if (genre !== 'Todos' && !matchesGenreFilter(song.genre, genre)) {
       return false;
     }
-    const artist = this.state.searchFilterArtist().toLowerCase().trim();
-    if (artist && !song.artist.toLowerCase().includes(artist)) {
-      return false;
-    }
-    const album = this.exploreFilters.album().toLowerCase().trim();
-    if (album && !song.album.toLowerCase().includes(album)) {
-      return false;
-    }
-    const country = this.exploreFilters.country().toLowerCase().trim();
-    return !country || (song.country ?? '').toLowerCase().includes(country);
+    const searchable = `${song.title} ${song.artist} ${song.genre} ${song.album}`;
+    return (
+      this.matchesSubstring(searchable, this.query()) &&
+      this.matchesSubstring(song.artist, this.state.searchFilterArtist()) &&
+      this.matchesSubstring(song.album, this.exploreFilters.album()) &&
+      this.matchesSubstring(song.country, this.exploreFilters.country())
+    );
   }
 
   private parseSongDurationSeconds(song: Song): number | undefined {
@@ -270,41 +253,34 @@ export class ExploreComponent implements OnInit {
     this.isSearching.set(false);
   }
 
-  private runServerSearch(): void {
-    const q = this.query().trim();
+  private buildSearchParams(): HttpParams {
     const genre = this.state.searchFilterGenre();
-    const artist = this.state.searchFilterArtist().trim();
-    const album = this.exploreFilters.album().trim();
-    const country = this.exploreFilters.country().trim();
-    const minDuration = this.exploreFilters.minDuration();
-    const maxDuration = this.exploreFilters.maxDuration();
-    const year = this.state.searchFilterYear();
-    const startYear = this.parseDateYear(this.state.searchFilterStartDate());
-    const endYear = this.parseDateYear(this.state.searchFilterEndDate());
-    const minRating = this.state.searchFilterMinRating();
     const sortBy = this.state.searchSortBy();
-
-    let params = new HttpParams().set('limit', '30');
-    const optionalPairs: readonly [string, string | undefined][] = [
-      ['query', q || undefined],
-      ['genre', genre !== 'Todos' ? genre : undefined],
-      ['artist', artist || undefined],
-      ['album', album || undefined],
-      ['country', country || undefined],
-      ['min_duration', minDuration !== null ? String(minDuration) : undefined],
-      ['max_duration', maxDuration !== null ? String(maxDuration) : undefined],
-      ['year', year !== undefined ? String(year) : undefined],
-      ['start_year', startYear !== undefined ? String(startYear) : undefined],
-      ['end_year', endYear !== undefined ? String(endYear) : undefined],
-      ['min_rating', minRating !== null ? String(minRating) : undefined],
-      ['sort_by', sortBy !== 'default' ? sortBy : undefined],
+    const entries: readonly [string, string | number | null | undefined][] = [
+      ['query', this.query().trim()],
+      ['genre', genre === 'Todos' ? undefined : genre],
+      ['artist', this.state.searchFilterArtist().trim()],
+      ['album', this.exploreFilters.album().trim()],
+      ['country', this.exploreFilters.country().trim()],
+      ['min_duration', this.exploreFilters.minDuration()],
+      ['max_duration', this.exploreFilters.maxDuration()],
+      ['year', this.state.searchFilterYear()],
+      ['start_year', this.parseDateYear(this.state.searchFilterStartDate())],
+      ['end_year', this.parseDateYear(this.state.searchFilterEndDate())],
+      ['min_rating', this.state.searchFilterMinRating()],
+      ['sort_by', sortBy === 'default' ? undefined : sortBy],
     ];
-    for (const [key, value] of optionalPairs) {
-      if (value) {
-        params = params.set(key, value);
+    let params = new HttpParams().set('limit', '30');
+    for (const [key, raw] of entries) {
+      if (raw !== undefined && raw !== null && raw !== '') {
+        params = params.set(key, String(raw));
       }
     }
+    return params;
+  }
 
+  private runServerSearch(): void {
+    const params = this.buildSearchParams();
     this.isSearching.set(true);
     this.activeSearchSub = this.http
       .get<readonly TrackApiDto[]>('/api/tracks/search', { params })
