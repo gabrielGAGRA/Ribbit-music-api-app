@@ -21,6 +21,7 @@ export class CollectionComponent {
 
   readonly kind = input<'like' | 'love' | 'reject'>('like');
   protected readonly query = signal<string>('');
+  protected readonly playingTrackKey = signal<string | null>(null);
 
   protected readonly accentClass = computed<string>(() => {
     const k = this.kind();
@@ -93,6 +94,25 @@ export class CollectionComponent {
     this.player.resetProgress();
     this.state.setPage('discover');
     void this.router?.navigate(['/discover']).catch(() => false);
+  }
+
+  private songKey(song: Song): string {
+    return song.trackId !== undefined ? String(song.trackId) : song.title;
+  }
+
+  protected isTrackPlaying(song: Song): boolean {
+    return this.player.isPlaying() && this.playingTrackKey() === this.songKey(song);
+  }
+
+  protected toggleTrackPlay(song: Song): void {
+    if (this.isTrackPlaying(song)) {
+      this.player.pause();
+      return;
+    }
+    this.playingTrackKey.set(this.songKey(song));
+    this.state.recordTrackAccess(song, 'profile');
+    this.player.loadTrack(song.previewUrl);
+    this.player.play();
   }
 
   protected runItemAction(song: Song): void {

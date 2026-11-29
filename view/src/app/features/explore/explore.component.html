@@ -24,6 +24,42 @@
         <span>Catálogo sincronizado com o Ribbit</span>
       </div>
       <div class="search-controls">
+        @if (exploreFilters.album().trim(); as albumFilter) {
+          <button
+            type="button"
+            class="filter-chip"
+            (click)="clearAlbumFilter()"
+            [attr.aria-label]="'Remover filtro de álbum ' + albumFilter"
+          >
+            Álbum: {{ albumFilter }}
+            <app-icon name="close" [size]="12" />
+          </button>
+        }
+        @if (exploreFilters.country().trim(); as countryFilter) {
+          <button
+            type="button"
+            class="filter-chip"
+            (click)="clearCountryFilter()"
+            [attr.aria-label]="'Remover filtro de país ' + countryFilter"
+          >
+            País: {{ countryFilter }}
+            <app-icon name="close" [size]="12" />
+          </button>
+        }
+        @if (exploreFilters.minDuration() !== null || exploreFilters.maxDuration() !== null) {
+          <button
+            type="button"
+            class="filter-chip"
+            (click)="clearDurationFilter()"
+            aria-label="Remover filtro de duração"
+          >
+            Duração:
+            {{ exploreFilters.minDuration() ?? 0 }}s–{{
+              exploreFilters.maxDuration() !== null ? exploreFilters.maxDuration() + 's' : '∞'
+            }}
+            <app-icon name="close" [size]="12" />
+          </button>
+        }
         @if (state.searchFilterMinRating(); as minRating) {
           <button
             type="button"

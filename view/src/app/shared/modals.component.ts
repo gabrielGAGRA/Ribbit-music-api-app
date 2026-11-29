@@ -23,6 +23,7 @@ import { readAuthToken } from '../core/auth-token.storage';
 import { CATALOG_GENRES, hasCanonicalGenre } from '../core/genre-catalog';
 import { RibbitStateService } from '../core/ribbit-state.service';
 import type { ReviewSortOption } from '../core/song.service';
+import { ExploreFilterStateService } from '../features/explore/explore-filter-state.service';
 
 interface WordCloudItem {
   readonly name: string;
@@ -92,6 +93,7 @@ function toReviewSortOption(value: string): ReviewSortOption {
 })
 export class ModalsComponent {
   protected readonly state = inject(RibbitStateService);
+  private readonly exploreFilters = inject(ExploreFilterStateService);
   private readonly router = inject(Router, { optional: true });
 
   protected readonly allGenres: readonly string[] = BACKEND_GENRES;
@@ -166,6 +168,10 @@ export class ModalsComponent {
   protected readonly paymentMethod = signal<'card' | 'pix'>('card');
   protected readonly searchGenreDraft = signal<string>('Todos');
   protected readonly searchArtistDraft = signal<string>('');
+  protected readonly searchAlbumDraft = signal<string>('');
+  protected readonly searchCountryDraft = signal<string>('');
+  protected readonly searchMinDurationDraft = signal<number | null>(null);
+  protected readonly searchMaxDurationDraft = signal<number | null>(null);
   protected readonly searchStartDateDraft = signal<string>('');
   protected readonly searchEndDateDraft = signal<string>('');
   protected readonly searchMinRatingDraft = signal<number | null>(null);
@@ -177,6 +183,10 @@ export class ModalsComponent {
       if (modal === 'search-filters') {
         this.searchGenreDraft.set(this.state.searchFilterGenre());
         this.searchArtistDraft.set(this.state.searchFilterArtist());
+        this.searchAlbumDraft.set(this.exploreFilters.album());
+        this.searchCountryDraft.set(this.exploreFilters.country());
+        this.searchMinDurationDraft.set(this.exploreFilters.minDuration());
+        this.searchMaxDurationDraft.set(this.exploreFilters.maxDuration());
         this.searchStartDateDraft.set(this.state.searchFilterStartDate());
         this.searchEndDateDraft.set(this.state.searchFilterEndDate());
         this.searchMinRatingDraft.set(this.state.searchFilterMinRating());
@@ -269,6 +279,29 @@ export class ModalsComponent {
     this.searchArtistDraft.set(readInputValue(event));
   }
 
+  protected updateSearchAlbumDraft(event: Event): void {
+    this.searchAlbumDraft.set(readInputValue(event));
+  }
+
+  protected updateSearchCountryDraft(event: Event): void {
+    this.searchCountryDraft.set(readInputValue(event));
+  }
+
+  private parseNonNegativeInt(raw: string): number | null {
+    const trimmed = raw.trim();
+    if (!trimmed) return null;
+    const parsed = Number(trimmed);
+    return Number.isFinite(parsed) && parsed >= 0 ? Math.floor(parsed) : null;
+  }
+
+  protected updateSearchMinDurationDraft(event: Event): void {
+    this.searchMinDurationDraft.set(this.parseNonNegativeInt(readInputValue(event)));
+  }
+
+  protected updateSearchMaxDurationDraft(event: Event): void {
+    this.searchMaxDurationDraft.set(this.parseNonNegativeInt(readInputValue(event)));
+  }
+
   protected updateSearchStartDateDraft(event: Event): void {
     this.searchStartDateDraft.set(readInputValue(event));
   }
@@ -292,6 +325,10 @@ export class ModalsComponent {
   protected applyFilters(): void {
     this.state.searchFilterGenre.set(this.searchGenreDraft());
     this.state.searchFilterArtist.set(this.searchArtistDraft().trim());
+    this.exploreFilters.album.set(this.searchAlbumDraft().trim());
+    this.exploreFilters.country.set(this.searchCountryDraft().trim());
+    this.exploreFilters.minDuration.set(this.searchMinDurationDraft());
+    this.exploreFilters.maxDuration.set(this.searchMaxDurationDraft());
     this.state.searchFilterStartDate.set(this.searchStartDateDraft());
     this.state.searchFilterEndDate.set(this.searchEndDateDraft());
     this.state.searchFilterMinRating.set(this.searchMinRatingDraft());

@@ -3,6 +3,7 @@ import { provideHttpClientTesting } from '@angular/common/http/testing';
 import { TestBed } from '@angular/core/testing';
 import { beforeEach, describe, expect, it } from 'vitest';
 import { CollectionComponent } from './collection.component';
+import { AudioPlayerService } from '../../core/audio-player.service';
 import { RibbitStateService } from '../../core/ribbit-state.service';
 
 describe('CollectionComponent', () => {
@@ -79,5 +80,12 @@ describe('CollectionComponent', () => {
     expect(state.activePage()).toBe('discover');
 
     component['runItemAction'](song);
+
+    const player = TestBed.inject(AudioPlayerService);
+    component['toggleTrackPlay'](song);
+    expect(player.isPlaying()).toBe(true);
+    expect(component['isTrackPlaying'](song)).toBe(true);
+    component['toggleTrackPlay'](song);
+    expect(player.isPlaying()).toBe(false);
   });
 });
