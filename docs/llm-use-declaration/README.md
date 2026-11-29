@@ -56,3 +56,13 @@ Registramos aqui, como forma de créditos.
 | Spotify Premium and Pond Integration | [spotify-premium-and-pond-integration.md](./Fernando/spotify-premium/spotify-premium-and-pond-integration.md) | Gemini 3.8 Flash |
 | iTunes Audio Previews and Artwork | [itunes-audio-previews-and-artwork.md](./Fernando/track-previews-folders/itunes-audio-previews-and-artwork.md) | Gemini 4 Hydrogen |
 | Spotify Fallback Track Search | [spotify-fallback-track-search.md](./Fernando/track-search/spotify-fallback-track-search.md) | Gemini 4 Argon |
+
+### Mateus
+
+| Prompt | Caminho | Modelo utilizado |
+| :--- | :--- | :--- |
+| Camada Core: Estado Global, Áudio e Interceptor JWT | [01-core-state-audio-and-auth-interceptor.md](./Mateus/frontend/01-core-state-audio-and-auth-interceptor.md) | Gemini 4 Hydrogen |
+| Descoberta com Swipe e Playlists Contextuais | [02-discover-swipe-and-playlists.md](./Mateus/frontend/02-discover-swipe-and-playlists.md) | Gemini 4 Neon |
+| Jams Colaborativas (Pond) | [03-jams-collaborative-pond.md](./Mateus/frontend/03-jams-collaborative-pond.md) | Gemini 4 Hydrogen |
+| Busca, Reviews da Comunidade, Perfil e Coleções | [04-explore-reviews-and-profile-collections.md](./Mateus/frontend/04-explore-reviews-and-profile-collections.md) | Gemini 3.8 Flash |
+| Console Administrativo, Planos e Família | [05-admin-console-plans-and-family.md](./Mateus/frontend/05-admin-console-plans-and-family.md) | Gemini 4 Neon |
