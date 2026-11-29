@@ -66,6 +66,16 @@ def test_admin_costs_dashboard_and_audience_access_analytics(tmp_path: Path) -> 
     assert costs_res.status_code == 200
     assert costs_res.json()["content_cost_per_track"] == 0.04
 
+    initial_dash_res = client.get("/api/admin/dashboard", headers=admin_headers)
+    assert initial_dash_res.status_code == 200
+    initial_dash = initial_dash_res.json()
+    active_tracks = initial_dash["active_tracks_count"]
+    assert active_tracks >= 1
+    assert initial_dash["content_cost"] == round(active_tracks * 0.04, 2)
+    assert initial_dash["total_costs"] == round(
+        initial_dash["content_cost"] + initial_dash["infrastructure_cost"], 2
+    )
+
     # Reject negative cost
     bad_res = client.put(
         "/api/admin/costs",
@@ -94,9 +104,32 @@ def test_admin_costs_dashboard_and_audience_access_analytics(tmp_path: Path) -> 
     dash_res = client.get("/api/admin/dashboard", headers=admin_headers)
     assert dash_res.status_code == 200
     dash = dash_res.json()
+    expected_infra = round(100.0 + dash["total_users"] * 2.0, 2)
+    expected_content_1 = round(active_tracks * 1.0, 2)
     assert dash["gross_revenue"] == 0.0
-    assert dash["total_costs"] > 100.0
-    assert dash["estimated_net_revenue"] < 0.0
+    assert dash["content_cost"] == expected_content_1
+    assert dash["infrastructure_cost"] == expected_infra
+    assert dash["total_costs"] == round(expected_content_1 + expected_infra, 2)
+    assert dash["estimated_net_revenue"] == round(-dash["total_costs"], 2)
+
+    # Updating content_cost_per_track updates content_cost, total_costs, and net revenue
+    upd_content_res = client.put(
+        "/api/admin/costs",
+        json={
+            "content_cost_per_track": 5.0,
+            "infrastructure_fixed_cost": 100.0,
+            "infrastructure_cost_per_user": 2.0,
+        },
+        headers=admin_headers,
+    )
+    assert upd_content_res.status_code == 200
+    dash_after_res = client.get("/api/admin/dashboard", headers=admin_headers)
+    assert dash_after_res.status_code == 200
+    dash_after = dash_after_res.json()
+    expected_content_5 = round(active_tracks * 5.0, 2)
+    assert dash_after["content_cost"] == expected_content_5
+    assert dash_after["total_costs"] == round(expected_content_5 + expected_infra, 2)
+    assert dash_after["estimated_net_revenue"] == round(-dash_after["total_costs"], 2)
 
     aud_res = client.get("/api/admin/audience", headers=admin_headers)
     assert aud_res.status_code == 200

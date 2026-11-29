@@ -59,7 +59,7 @@ class TrackExplicitResponse(BaseModel):
 
 
 class FirestoreQuotaSummaryResponse(BaseModel):
-    """Firestore usage vs free-tier quotas and projected monthly USD cost."""
+    """Firestore usage vs free-tier quotas and projected monthly BRL (R$) cost."""
 
     model_config = ConfigDict(from_attributes=True)
 

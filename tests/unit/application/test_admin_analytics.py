@@ -279,8 +279,8 @@ def test_firestore_content_cost_free_tier_and_overage_plus_paid_plan_profit() ->
         infrastructure_cost_per_user=0.0,
         firestore_usage=overage_usage,
     )
-    assert breakdown.content_cost == 7.8
-    assert breakdown.infrastructure_cost == 25.0
+    assert breakdown.content_cost == 0.0
+    assert breakdown.infrastructure_cost == 32.8
     assert breakdown.total_costs == 32.8
     assert breakdown.gross_revenue == 75.0
     # Individual has 2/4 users -> allocated 16.40 -> profit 40.0 - 16.40 = 23.60
@@ -291,6 +291,22 @@ def test_firestore_content_cost_free_tier_and_overage_plus_paid_plan_profit() ->
     assert breakdown.paid_plans_revenue == 75.0
     assert breakdown.paid_plans_profit == 50.4
     assert breakdown.cost_to_revenue_percent == 43.7
+
+    # Content cost uses active_tracks_count * content_cost_per_track
+    # even when firestore_usage is present
+    with_tracks = svc.calculate_revenue_breakdown(
+        users=users,
+        plans=[free, pro, fam],
+        active_tracks_count=100,
+        content_cost_per_track=0.04,
+        infrastructure_fixed_cost=25.0,
+        infrastructure_cost_per_user=0.0,
+        firestore_usage=within_free,
+    )
+    assert with_tracks.content_cost == 4.0
+    assert with_tracks.infrastructure_cost == 25.0
+    assert with_tracks.total_costs == 29.0
+    assert with_tracks.estimated_net_revenue == 46.0
 
 
 def test_seed_platform_costs_upgrades_legacy_seed_and_preserves_custom_edits() -> None:
