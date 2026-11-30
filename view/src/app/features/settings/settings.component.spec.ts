@@ -582,7 +582,7 @@ describe('SettingsComponent DOM', () => {
     expect(updatedFavTags).toEqual(['MPB']);
   });
 
-  it('hides Painel Administrativo button for non-admins and shows it for admins', async () => {
+  it('never renders Painel Administrativo button in settings, even for admins', async () => {
     state.isAdmin.set(false);
     const harness = await RouterTestingHarness.create('/settings');
     harness.detectChanges();
@@ -594,20 +594,6 @@ describe('SettingsComponent DOM', () => {
 
     state.isAdmin.set(true);
     harness.detectChanges();
-    expect(root.textContent).toContain('Painel Administrativo');
-
-    const mounted = harness.routeDebugElement?.componentInstance as SettingsComponent;
-    const router = (
-      mounted as unknown as { router: { navigate: (cmd: string[]) => Promise<boolean> } }
-    ).router;
-    const navSpy = vi.spyOn(router, 'navigate').mockResolvedValue(true);
-
-    const adminBtn = Array.from(root.querySelectorAll('button')).find((btn) =>
-      btn.textContent?.includes('Painel Administrativo'),
-    );
-    expect(adminBtn).toBeDefined();
-    adminBtn?.click();
-
-    expect(navSpy).toHaveBeenCalledWith(['/admin']);
+    expect(root.textContent).not.toContain('Painel Administrativo');
   });
 });
