@@ -310,8 +310,4 @@ export class SettingsComponent implements OnInit {
       },
     });
   }
-
-  protected openAdminConsole(): void {
-    this.router?.navigate(['/admin']).catch(() => {});
-  }
 }
